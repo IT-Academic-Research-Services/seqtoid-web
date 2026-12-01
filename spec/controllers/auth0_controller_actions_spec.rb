@@ -250,7 +250,6 @@ RSpec.describe Auth0Controller, type: :controller do
     it "logs an error and renders the default message when params.error is missing" do
       err = OmniAuth::Strategies::OAuth2::CallbackError.new("unauthorized", "some reason", "some uri")
       request.env['omniauth.error'] = err
-      puts("NAME[#{OmniAuth::Strategies::OAuth2::CallbackError.name}]")
       expect(LogUtil).not_to receive(:log_exception)
       expect(LogUtil).not_to receive(:log_message)
       expect(LogUtil).to receive(:log_error).with(

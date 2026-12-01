@@ -123,7 +123,7 @@ RSpec.describe RcBattery::StagingRehearsal do
       expect(restore).to include(source_db_cluster_identifier: "seqtoid-staging", db_cluster_identifier: clone_id,
                                  restore_type: "copy-on-write", db_subnet_group_name: "seqtoid-staging-aurora",
                                  vpc_security_group_ids: ["sg-1"], deletion_protection: false)
-      expect(restore[:tags]).to include({ key: "seqtoid-rc-rehearsal", value: "true" })
+      expect(restore[:tags]).to include(key: "seqtoid-rc-rehearsal", value: "true")
       expect(calls(:create_db_instance).first[:params]).to include(db_instance_identifier: "#{clone_id}-0",
                                                                    db_cluster_identifier: clone_id)
       expect(verified.first).to eq([clone_endpoint, 3306, "app", "s3cret-pw", "#{clone_id}-0"])

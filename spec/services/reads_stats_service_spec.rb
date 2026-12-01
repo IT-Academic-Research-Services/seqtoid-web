@@ -3,8 +3,8 @@ require "rails_helper"
 RSpec.describe ReadsStatsService do
   context "when no samples are passed in" do
     it "returns an empty object" do
-      expect(ReadsStatsService.call(nil).keys.length).to be(0)
-      expect(ReadsStatsService.call([]).keys.length).to be(0)
+      expect(ReadsStatsService.call(nil).keys).to be_empty
+      expect(ReadsStatsService.call([]).keys).to be_empty
     end
   end
 

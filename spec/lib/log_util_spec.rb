@@ -2,7 +2,6 @@ require "rails_helper"
 
 RSpec.describe LogUtil do
   let(:message) { "This is a fake message" }
-  let(:log_io) { StringIO.new }
   let(:zero_division_message) { "divided by 0" }
 
   let(:zero_division_error) do
@@ -19,14 +18,6 @@ RSpec.describe LogUtil do
     }
   end
 
-  around(:each) do |example|
-    original_logger = Rails.logger
-    Rails.logger = Logging.create_json_logger(log_io, :debug)
-    example.run
-  ensure
-    Rails.logger = original_logger
-  end
-
   describe "#log_exception" do
     it "should log exception with no message or details" do
       expect(Sentry).not_to receive(:capture_message)
@@ -35,11 +26,16 @@ RSpec.describe LogUtil do
         hash_including(level: :error, extra: {})
       )
 
-      LogUtil.log_exception(zero_division_error)
+      json_logs = capture_logging(:info) do
+        LogUtil.log_exception(zero_division_error)
+      end
 
-      actual = JSON.parse(log_io.string, symbolize_names: true)
-      expect(actual).to include(err: hash_including(:stack, name: ZeroDivisionError.name, message: zero_division_message), level: "error", msg: zero_division_message)
-      expect(actual).not_to include(:detail1, :detail2, :detail3)
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(environment: "test",
+                                      error: hash_including(:stack, kind: ZeroDivisionError.name, message: zero_division_message),
+                                      level: "error",
+                                      message: "#{zero_division_error.class}: #{zero_division_message}")
+      expect(json_logs[0]).not_to include(:detail1, :detail2, :detail3)
     end
 
     it "should log exception with message and details" do
@@ -49,10 +45,35 @@ RSpec.describe LogUtil do
         hash_including(level: :error, extra: { message: message, **details })
       )
 
-      LogUtil.log_exception(zero_division_error, message: message, **details)
+      json_logs = capture_logging(:info) do
+        LogUtil.log_exception(zero_division_error, message: message, **details)
+      end
 
-      actual = JSON.parse(log_io.string, symbolize_names: true)
-      expect(actual).to include(err: hash_including(:stack, name: ZeroDivisionError.name, message: zero_division_message), level: "error", msg: message, **details)
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(environment: "test",
+                                      error: hash_including(:stack, kind: ZeroDivisionError.name, message: zero_division_message),
+                                      level: "error",
+                                      message: "#{zero_division_error.class}: #{zero_division_message}",
+                                      payload: { message: "This is a fake message", **details })
+    end
+
+    it "should log error with details at requested level" do
+      expect(Sentry).not_to receive(:capture_message)
+      expect(Sentry).to receive(:capture_exception).with(
+        zero_division_error,
+        hash_including(level: :debug, extra: { message: message, **details })
+      )
+
+      json_logs = capture_logging(:debug) do
+        LogUtil.log_error(message, level: :debug, exception: zero_division_error, **details)
+      end
+
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(environment: "test",
+                                      error: hash_including(:stack, kind: ZeroDivisionError.name, message: zero_division_message),
+                                      level: "debug",
+                                      message: "#{zero_division_error.class}: #{zero_division_message}",
+                                      payload: { message: "This is a fake message", **details })
     end
   end
 
@@ -64,11 +85,16 @@ RSpec.describe LogUtil do
         hash_including(level: :error, extra: { message: message })
       )
 
-      LogUtil.log_error(message, exception: zero_division_error)
+      json_logs = capture_logging(:info) do
+        LogUtil.log_error(message, exception: zero_division_error)
+      end
 
-      actual = JSON.parse(log_io.string, symbolize_names: true)
-      expect(actual).to include(err: hash_including(:stack, name: ZeroDivisionError.name, message: zero_division_message), level: "error", msg: message)
-      expect(actual).not_to include(:detail1, :detail2, :detail3)
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(environment: "test",
+                                      error: hash_including(:stack, kind: ZeroDivisionError.name, message: zero_division_message),
+                                      level: "error",
+                                      message: "#{zero_division_error.class}: #{zero_division_message}")
+      expect(json_logs[0]).not_to include(:detail1, :detail2, :detail3)
     end
 
     it "should log error with details" do
@@ -78,10 +104,16 @@ RSpec.describe LogUtil do
         hash_including(level: :error, extra: { message: message, **details })
       )
 
-      LogUtil.log_error(message, exception: zero_division_error, **details)
+      json_logs = capture_logging(:info) do
+        LogUtil.log_error(message, exception: zero_division_error, **details)
+      end
 
-      actual = JSON.parse(log_io.string, symbolize_names: true)
-      expect(actual).to include(err: hash_including(:stack, name: ZeroDivisionError.name, message: zero_division_message), level: "error", msg: message, **details)
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(environment: "test",
+                                      error: hash_including(:stack, kind: ZeroDivisionError.name, message: zero_division_message),
+                                      level: "error",
+                                      message: "#{zero_division_error.class}: #{zero_division_message}",
+                                      payload: { message: "This is a fake message", **details })
     end
 
     it "should log message if exception is missing" do
@@ -91,24 +123,16 @@ RSpec.describe LogUtil do
       )
       expect(Sentry).not_to receive(:capture_exception)
 
-      LogUtil.log_error(message, **details)
+      json_logs = capture_logging(:info) do
+        LogUtil.log_error(message, **details)
+      end
 
-      actual = JSON.parse(log_io.string, symbolize_names: true)
-      expect(actual).to include(level: "error", msg: message, **details)
-      expect(actual).not_to include(:err)
-    end
-
-    it "should log error with details at requested level" do
-      expect(Sentry).not_to receive(:capture_message)
-      expect(Sentry).to receive(:capture_exception).with(
-        zero_division_error,
-        hash_including(level: :debug, extra: { message: message, **details })
-      )
-
-      LogUtil.log_error(message, level: :debug, exception: zero_division_error, **details)
-
-      actual = JSON.parse(log_io.string, symbolize_names: true)
-      expect(actual).to include(err: hash_including(:stack, name: ZeroDivisionError.name, message: zero_division_message), level: "debug", msg: message, **details)
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(environment: "test",
+                                      level: "error",
+                                      message: message,
+                                      payload: details)
+      expect(json_logs[0]).not_to include(:error)
     end
   end
 
@@ -117,33 +141,46 @@ RSpec.describe LogUtil do
       expect(Sentry).to receive(:capture_message).with(message, hash_including(level: :info, extra: {}))
       expect(Sentry).not_to receive(:capture_exception)
 
-      LogUtil.log_message(message)
+      json_logs = capture_logging(:info) do
+        LogUtil.log_message(message)
+      end
 
-      actual = JSON.parse(log_io.string, symbolize_names: true)
-      expect(actual).to include(level: "info", msg: message)
-      expect(actual).not_to include(:backtrace, :exception)
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(environment: "test",
+                                      level: "info",
+                                      message: message)
+      expect(json_logs[0]).not_to include(:error)
     end
 
     it "should log message with details" do
       expect(Sentry).to receive(:capture_message).with(message, hash_including(level: :info, extra: details))
       expect(Sentry).not_to receive(:capture_exception)
 
-      LogUtil.log_message(message, **details)
+      json_logs = capture_logging(:info) do
+        LogUtil.log_message(message, **details)
+      end
 
-      actual = JSON.parse(log_io.string, symbolize_names: true)
-      expect(actual).to include(level: "info", msg: message, **details)
-      expect(actual).not_to include(:backtrace, :exception)
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(environment: "test",
+                                      level: "info",
+                                      message: message,
+                                      payload: details)
+      expect(json_logs[0]).not_to include(:error)
     end
 
     it "should log with details at requested level" do
       expect(Sentry).to receive(:capture_message).with(message, hash_including(level: :warn, extra: details))
       expect(Sentry).not_to receive(:capture_exception)
 
-      LogUtil.log_message(message, level: :warn, **details)
-
-      actual = JSON.parse(log_io.string, symbolize_names: true)
-      expect(actual).to include(level: "warn", msg: message, **details)
-      expect(actual).not_to include(:backtrace, :exception)
+      json_logs = capture_logging(:info) do
+        LogUtil.log_message(message, level: :warn, **details)
+      end
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(environment: "test",
+                                      level: "warn",
+                                      message: message,
+                                      payload: details)
+      expect(json_logs[0]).not_to include(:error)
     end
   end
 end

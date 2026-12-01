@@ -369,7 +369,7 @@ class CheckPipelineRuns
         ]
         # HACK: This logger isn't really meant to deal with nested json
         #  this will appear under the message key at the top level
-        Rails.logger.info(JSON.generate(logger_iteration_data))
+        Rails.logger.info(**logger_iteration_data)
         max_work_duration = [t_now - t_iter_start, max_work_duration].max
         t_iter_end = [t_now, t_iter_start + min_refresh_interval].max
       end
@@ -404,7 +404,7 @@ task "pipeline_monitor", [:duration] => :environment do |_t, args|
   additional_wait_after_failure = 25
 
   # don't show all the SQL debug info in the logs
-  Rails.logger.level = [1, Rails.logger.level].max
+  Rails.logger.level = [::Logger::Severity.coerce(:info), ::Logger::Severity.coerce(Rails.logger.level)].max
 
   if args[:duration] == "single_iteration"
     CheckPipelineRuns.run(0, 60.0 / checks_per_minute)
