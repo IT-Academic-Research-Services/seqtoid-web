@@ -140,13 +140,39 @@ RSpec.describe "BulkDownloads request", type: :request do
     end
     let(:valid_token) { bulk_download.access_token }
 
-    describe "POST /bulk_downloads/:id/progress/:access_token" do
+    describe "POST /bulk_downloads/:id/progress/:access_token redacts the access-token" do
       it "updates progress with a valid token (no session required)" do
-        post "/bulk_downloads/#{bulk_download.id}/progress/#{valid_token}", params: { progress: 0.42 }
+        json_logs = capture_logging(:debug) do
+          post "/bulk_downloads/#{bulk_download.id}/progress/#{valid_token}", params: { progress: 0.42 }
+        end
 
         expect(response).to have_http_status(:ok)
         expect(JSON.parse(response.body)["status"]).to eq("success")
         expect(bulk_download.reload.progress).to be_within(0.001).of(0.42)
+
+        expect(json_logs.length).to be >= 8
+        expect(json_logs[0]).to include(level: "debug",
+                                        message: "Started",
+                                        payload: hash_including(path: "/bulk_downloads/#{bulk_download.id}/progress/[REDACTED]"),
+                                        http: hash_including(url: "http://www.example.com/bulk_downloads/#{bulk_download.id}/progress/[REDACTED]"),
+                                        request_id: request.request_id)
+        expect(json_logs[1]).to include(name: "BulkDownloadsController",
+                                        level: "debug",
+                                        message: "Processing #progress_with_token",
+                                        http: hash_including(url: "http://www.example.com/bulk_downloads/#{bulk_download.id}/progress/[REDACTED]"),
+                                        request_id: request.request_id)
+        expect(json_logs[1]).to_not include(:payload)
+        json_logs.slice(2, 5)&.each do |json_log|
+          expect(json_log).to include(payload: hash_not_including(:path),
+                                      http: hash_including(url: "http://www.example.com/bulk_downloads/#{bulk_download.id}/progress/[REDACTED]"),
+                                      request_id: request.request_id)
+        end
+        expect(json_logs[7]).to include(name: "BulkDownloadsController",
+                                        level: "info",
+                                        message: "Completed #progress_with_token",
+                                        payload: hash_including(path: "/bulk_downloads/#{bulk_download.id}/progress/[REDACTED]"),
+                                        http: hash_including(url: "http://www.example.com/bulk_downloads/#{bulk_download.id}/progress/[REDACTED]"),
+                                        request_id: request.request_id)
       end
 
       it "rejects an invalid token with 401 and does not mutate the record" do

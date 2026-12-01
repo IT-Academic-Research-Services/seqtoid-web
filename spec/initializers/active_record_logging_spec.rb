@@ -4,7 +4,7 @@ require "rails_helper"
 
 RSpec.describe "config/initializers/active_record_logging.rb" do
   describe "ActiveRecord::LogSubscriber#sql" do
-    let(:subscriber) { ActiveRecord::LogSubscriber.new }
+    let(:subscriber) { RailsSemanticLogger::ActiveRecord::LogSubscriber.new }
 
     def build_event(name, sql: "SELECT 1")
       ActiveSupport::Notifications::Event.new(
@@ -18,44 +18,73 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
     it "suppresses 'AppConfig Load' events from being logged" do
       event = build_event("AppConfig Load", sql: "SELECT `app_configs`.* FROM `app_configs`")
-      expect(subscriber).not_to receive(:old_sql)
 
-      subscriber.sql(event)
+      json_logs = capture_logging(:debug) do
+        subscriber.sql(event)
+      end
+
+      expect(json_logs).to be_empty
     end
 
     it "suppresses 'ActiveRecord::SchemaMigration Load' events from being logged" do
       event = build_event("ActiveRecord::SchemaMigration Load", sql: "SELECT `schema_migrations`.* FROM `schema_migrations`")
-      expect(subscriber).not_to receive(:old_sql)
 
-      subscriber.sql(event)
+      json_logs = capture_logging(:debug) do
+        subscriber.sql(event)
+      end
+
+      expect(json_logs).to be_empty
     end
 
     it "suppresses 'ActiveRecord::InternalMetadata Load' events from being logged" do
       event = build_event("ActiveRecord::InternalMetadata Load", sql: "SELECT `ar_internal_metadata`.* FROM `ar_internal_metadata`")
-      expect(subscriber).not_to receive(:old_sql)
 
-      subscriber.sql(event)
+      json_logs = capture_logging(:debug) do
+        subscriber.sql(event)
+      end
+
+      expect(json_logs).to be_empty
     end
 
     it "suppresses events whose SQL matches /schema_migrations/" do
       event = build_event("SQL", sql: "SELECT version FROM schema_migrations")
-      expect(subscriber).not_to receive(:old_sql)
 
-      subscriber.sql(event)
+      json_logs = capture_logging(:debug) do
+        subscriber.sql(event)
+      end
+
+      expect(json_logs).to be_empty
     end
 
-    it "delegates queries with other names to old_sql" do
+    it "logs queries with other names" do
       event = build_event("User Load", sql: "SELECT `users`.* FROM `users`")
-      expect(subscriber).to receive(:old_sql).with(event)
 
-      subscriber.sql(event)
+      json_logs = capture_logging(:debug) do
+        subscriber.sql(event)
+      end
+
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(:host,
+                                      environment: "test",
+                                      level: "debug",
+                                      message: "User Load",
+                                      payload: hash_including(sql: "SELECT `users`.* FROM `users`"))
+      expect(json_logs[0]).not_to include(:named_tags)
     end
 
-    it "delegates queries without a name to old_sql when not matching schema_migrations" do
+    it "logs queries without a name" do
       event = build_event(nil, sql: "SELECT 1")
-      expect(subscriber).to receive(:old_sql).with(event)
 
-      subscriber.sql(event)
+      json_logs = capture_logging(:debug) do
+        subscriber.sql(event)
+      end
+
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(:host,
+                                      environment: "test",
+                                      level: "debug",
+                                      payload: hash_including(sql: "SELECT 1"))
+      expect(json_logs[0]).not_to include(:message, :named_tags)
     end
   end
 

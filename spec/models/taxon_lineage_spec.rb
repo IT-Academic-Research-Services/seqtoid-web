@@ -16,7 +16,7 @@ RSpec.describe TaxonLineage, type: :model do
 
     it "returns empty relation if no match" do
       taxon_lineages = TaxonLineage.versioned_lineages(taxid, "2022-01-10")
-      expect(taxon_lineages.length).to eq(0)
+      expect(taxon_lineages).to be_empty
     end
   end
 end
