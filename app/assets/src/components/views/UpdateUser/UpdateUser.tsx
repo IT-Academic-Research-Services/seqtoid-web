@@ -228,7 +228,19 @@ function UpdateUser(props: UpdateUserProps = {}) {
         successMessage={successMessage}
       />
       <div className="bottom">
-        <a href={"/users"}>Back</a> |<a href="/">Home</a>
+        <p>
+          <u>
+            <a href={`/users/${id}`}>Show</a>
+          </u>{" "}
+          |{" "}
+          <u>
+            <a href={"/users"}>See all users</a>
+          </u>{" "}
+          |{" "}
+          <u>
+            <a href="/">Front portal</a>
+          </u>
+        </p>
       </div>
     </div>
   );

@@ -136,8 +136,13 @@ describe("views/UpdateUser", () => {
 
     it("always offers the back and home links", () => {
       render(<UpdateUser selectedUser={EXISTING_USER} />);
-      expect(screen.getByText("Back").getAttribute("href")).toBe("/users");
-      expect(screen.getByText("Home").getAttribute("href")).toBe("/");
+      expect(screen.getByText("Show").getAttribute("href")).toBe(
+        `/users/${EXISTING_USER.id}`,
+      );
+      expect(screen.getByText("See all users").getAttribute("href")).toBe(
+        "/users",
+      );
+      expect(screen.getByText("Front portal").getAttribute("href")).toBe("/");
     });
   });
 
