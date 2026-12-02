@@ -19,5 +19,27 @@ export async function login(
   await page.locator(getByName("username")).fill(username);
   await page.locator(getByName("password")).fill(password);
   await page.locator(AUTH0_SUBMIT).click();
-  await page.waitForURL("**/my_data**");
+  try {
+    await page.waitForURL("**/my_data**", { timeout: 60_000 });
+  } catch (err) {
+    // Say where login actually landed (Auth0 error, a post-login gate, a slow redirect) instead
+    // of a bare timeout. Never include the credentials.
+    const alerts = await page
+      .locator(
+        '[role="alert"], [id^="error-element"], .ulp-input-error-message',
+      )
+      .allInnerTexts()
+      .catch(() => []);
+    const heading = await page
+      .locator("h1")
+      .first()
+      .innerText({ timeout: 2_000 })
+      .catch(() => "");
+    throw new Error(
+      `e2e login: did not reach /my_data. Landed on ${page.url()}` +
+        (heading ? ` (h1: "${heading.trim()}")` : "") +
+        (alerts.length ? ` alerts: ${JSON.stringify(alerts)}` : "") +
+        `. Cause: ${(err as Error).message.split("\n")[0]}`,
+    );
+  }
 }
