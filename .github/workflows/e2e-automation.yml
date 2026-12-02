@@ -34,6 +34,13 @@ on:
           battery passes the release candidate's source commit so specs match the deployed build.
         required: false
         default: ""
+      timeout-minutes:
+        type: number
+        description: >-
+          Job timeout. Callers running a short tier (the per-PR preview smoke) set this low so a hung
+          run fails fast instead of holding a runner for the 6h default.
+        required: false
+        default: 360
 
   workflow_dispatch:
     inputs:
@@ -67,6 +74,8 @@ run-name: "Run ${{inputs.test-category}} tests on ${{inputs.node-environment}} e
 jobs:
   workflow-e2e:
     runs-on: ubuntu-24.04
+    # workflow_dispatch has no timeout input, so fall back to the 6h default there.
+    timeout-minutes: ${{ inputs.timeout-minutes || 360 }}
     # contents: read only. This job never assumes an AWS role, and asking for id-token here made
     # every caller that grants less (e2e-pr-gate.yml) a startup_failure before any job ran.
     permissions:
