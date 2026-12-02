@@ -8,7 +8,7 @@ name: rc-battery (release-candidate test battery)
 # The legs REUSE the nightly regime's tiers (the same reusable workflows nightly-full-regime.yml
 # calls), at the RC's source commit, with the E2E and pipeline legs ON regardless of the NIGHTLY_*
 # vars. Required check -> leg:
-#   browser_e2e          e2e-automation.yml against dev (gauntlet config + base-url)   REAL
+#   browser_e2e          e2e-automation.yml against dev (smoke config + base-url)      REAL
 #   pipeline_e2e         dev rc-gate CronJob result: benchmark sample through dev's     REAL, needs
 #                        deployed pipeline on the RC build (dev_benchmark job)          CronJob + role
 #   aupr                 same result: floor + tolerance vs the last RELEASED RC's       REAL, needs
@@ -159,11 +159,16 @@ jobs:
     permissions:
       contents: read
     with:
-      node-environment: gauntlet
+      # The SeqtoID smoke set (e2e/setup/smoke.config.ts): login, my_data, upload page, read-only
+      # API. The full staging suite (gauntlet config) needs CZI-era fixtures dev does not have and
+      # ran for hours. RC_E2E_CONFIG=gauntlet switches back to it. The config must exist at the
+      # RC's commit (ref below): an RC cut before smoke.config.ts landed fails this leg.
+      node-environment: ${{ vars.RC_E2E_CONFIG || 'smoke' }}
       base-url: ${{ vars.RC_DEV_BASE_URL || 'https://dev.seqtoid.org' }}
       test-category: ${{ vars.RC_E2E_CATEGORY || 'smoke' }}
       should-run-with-feature-flags: false
       ref: ${{ needs.resolve.outputs.commit }}
+      timeout-minutes: 20
     secrets: inherit
 
   contract_api:

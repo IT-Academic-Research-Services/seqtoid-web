@@ -3,16 +3,15 @@ import { expect, Page, test } from "@e2e/fixtures/test";
 import { acceptCookies } from "@e2e/utils/page";
 
 /*
- * Preview smoke: the per-PR sandbox tier of e2e-pr-gate.yml (setup/preview.config.ts).
+ * SeqtoID smoke set (setup/smoke.config.ts): the release lane's browser_e2e check.
  *
- * A preview sandbox is a FRESH environment: its own empty DB schema with seeded users only, no
- * samples, no pipeline results, and no Shoryuken workers. So every check here is read-only and
- * needs nothing to exist beyond the logged-in service user. Login itself is covered by
- * globalSetup (Auth0 Universal Login -> /my_data); every authenticated test below reuses that
- * session through storageState.
+ * Every check is read-only and needs nothing to exist beyond the logged-in service user, so the set
+ * is valid on any SeqtoID environment -- dev pinned to an RC, a fresh preview sandbox (empty DB,
+ * seeded users only, no Shoryuken), staging. Login itself is covered by globalSetup (Auth0
+ * Universal Login -> /my_data); every authenticated test reuses that session via storageState.
  *
  * Do NOT add specs here that need pre-existing samples, uploads, or pipeline runs -- those belong
- * to the full staging suite (setup/staging.config.ts), which runs against a seeded environment.
+ * to the full suite (setup/staging.config.ts) or the pipeline_e2e leg of the RC battery.
  */
 
 // Fail a page check on any 5xx from the app's own origin while the page loads: a page can render
@@ -29,7 +28,7 @@ function trackServerErrors(page: Page): string[] {
   return errors;
 }
 
-test.describe("Preview smoke: pages", () => {
+test.describe("SeqtoID smoke: pages", () => {
   test("home page renders for a signed-out visitor", async ({ browser }) => {
     const context = await browser.newContext({
       storageState: { cookies: [], origins: [] },
@@ -68,7 +67,7 @@ test.describe("Preview smoke: pages", () => {
   });
 });
 
-test.describe("Preview smoke: read-only API", () => {
+test.describe("SeqtoID smoke: read-only API", () => {
   test("GET /projects.json (my_data domain) answers for the signed-in user", async ({
     page,
   }) => {

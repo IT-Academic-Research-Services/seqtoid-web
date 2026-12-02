@@ -1,21 +1,22 @@
-// Playwright config for the per-PR preview sandbox smoke tier (e2e-pr-gate.yml).
+// SeqtoID smoke set: the release lane's browser check (rc-battery.yml browser_e2e, against dev
+// pinned to the release candidate; also dispatchable by hand via e2e-automation.yml).
 //
-// A preview sandbox is a fresh environment: seeded users, no samples, no pipeline results, no
-// Shoryuken. The full staging suite (staging.config.ts / gauntlet.config.ts) needs CZI-era fixtures
-// that do not exist there, so every one of its tests failed and retried 4x and a run took hours.
-// This config runs ONLY tests/preview/, which needs nothing beyond a logged-in user, and is tuned to
-// finish in minutes: one retry, short timeouts, a single project.
+// It runs ONLY tests/smoke/, which needs nothing beyond a logged-in user: no samples, no pipeline
+// results, no workers. That keeps it valid on any SeqtoID environment (dev, a fresh preview sandbox,
+// staging) and fast. The full staging suite (staging.config.ts / gauntlet.config.ts) depends on
+// CZI-era fixtures that SeqtoID environments do not have, so its tests failed and retried 4x and a
+// run took hours. Here: one retry, short timeouts, a single project.
 //
 // The project name keeps the "smoke test: " prefix so e2e-automation.yml's
 // `--project="smoke test: *"` selects it unchanged.
 import { devices, PlaywrightTestConfig } from "@playwright/test";
 
-// The sandbox URL, injected by the caller (e2e-automation.yml base-url -> GAUNTLET_BASE_URL). Fail
-// loud rather than fall back to a shared environment.
+// The target URL, injected by the caller (e2e-automation.yml base-url -> GAUNTLET_BASE_URL). Fail
+// loud rather than guess an environment.
 const baseURL = process.env.GAUNTLET_BASE_URL;
 if (!baseURL) {
   throw new Error(
-    "preview.config.ts: GAUNTLET_BASE_URL is required (the preview sandbox URL). " +
+    "smoke.config.ts: GAUNTLET_BASE_URL is required (the target environment URL). " +
       "It is injected via e2e-automation.yml's base-url input.",
   );
 }
@@ -29,8 +30,8 @@ const config: PlaywrightTestConfig = {
   outputDir: "../playwright-report",
   projects: [
     {
-      name: "smoke test: preview sandbox",
-      testMatch: ["tests/preview/*.spec.ts"],
+      name: "smoke test: seqtoid",
+      testMatch: ["tests/smoke/*.spec.ts"],
       use: {
         ...devices["Desktop Chrome"],
         video: "retain-on-failure",
@@ -48,7 +49,7 @@ const config: PlaywrightTestConfig = {
     baseURL,
     ignoreHTTPSErrors: true,
     screenshot: "only-on-failure",
-    storageState: "/tmp/state-preview.json",
+    storageState: "/tmp/state-smoke.json",
     trace: "retain-on-failure",
     viewport: { width: 1600, height: 900 },
     headless: true,

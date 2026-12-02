@@ -37,7 +37,7 @@ on:
       timeout-minutes:
         type: number
         description: >-
-          Job timeout. Callers running a short tier (the per-PR preview smoke) set this low so a hung
+          Job timeout. Callers running a short tier (the RC battery smoke leg) set this low so a hung
           run fails fast instead of holding a runner for the 6h default.
         required: false
         default: 360
@@ -52,6 +52,12 @@ on:
         options:
           - staging
           - sandbox
+          - smoke
+      base-url:
+        type: string
+        description: "Target URL for node-environment=smoke (e.g. https://dev.seqtoid.org). Ignored by staging/sandbox."
+        required: false
+        default: ""
       test-category:
         type: choice
         description: "Test Category"

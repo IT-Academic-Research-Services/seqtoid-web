@@ -9,30 +9,22 @@ name: e2e-pr-gate (Playwright suite gate)
 # break every browser journey while PR CI stayed green -- the breakage only surfaced in
 # the nightly, hours later and off the PR that caused it.
 #
-# The runtime suite (89 specs) is deliberately NOT a required per-PR check: those specs
-# drive a fully deployed environment with seeded pipeline data (staging / sandbox / a
-# per-PR sandbox) and real uploads + pipeline runs. No un-deployed PR head -- and no fork
-# PR (no secrets, no OIDC) -- can serve that as a REQUIRED, deterministic, fast gate. So
-# this workflow gates PRs in two tiers:
+# The runtime suite is deliberately NOT run per PR: those specs drive a fully deployed
+# environment, and no un-deployed PR head -- and no fork PR (no secrets) -- can serve that as a
+# deterministic, fast gate. This workflow runs one tier:
 #
-#   1. suite-gate  (REQUIRED, blocking, deterministic, secret-free, ~1-2 min)
+#   suite-gate  (deterministic, secret-free, ~1-2 min)
 #      Typescript-transpiles and loads EVERY runnable spec + resolves EVERY Playwright
-#      project via `playwright test --list`. `--list` does not run globalSetup, so it needs
-#      no login, no deployed app, no browsers -- it just proves the suite still collects.
-#      This is the check that actually blocks a PR, and it catches the real regression
-#      class above the moment it lands, on the PR that caused it. Add this job's check name
-#      ("E2E Suite Gate (collect runnable suite)") to the `integration` branch-protection
-#      required status checks to enforce the block.
+#      project via `playwright test --list`, for both the staging suite and the SeqtoID smoke
+#      set (setup/smoke.config.ts). `--list` does not run globalSetup, so it needs no login,
+#      no deployed app, no browsers -- it just proves the suite still collects, and catches a
+#      renamed import or a project pointing at a deleted spec on the PR that caused it.
 #
-#   2. smoke-preview  (preview-labelled + same-repo PRs only; setup/preview.config.ts)
-#      Runs the preview smoke set (e2e/tests/preview/: login, my_data, upload page, read-only
-#      API; nothing that needs samples or pipeline runs, ~minutes) against
-#      THIS PR's own preview sandbox (build-pr-preview.yml) once the sandbox serves the PR's
-#      head commit. "E2E Smoke Gate (preview)" is the stable, always-reported verdict for it:
-#      success when the PR has no `preview` label (nothing to test), otherwise the smoke
-#      result. That job name is what a ruleset should require; the reusable-workflow job
-#      names underneath it change shape when skipped and must not be required directly.
-#      Kill switch: set vars.E2E_PREVIEW_GATE_ENABLED=false to stand the smoke tier down.
+# The browser smoke set itself runs in the RELEASE lane, not here: rc-battery.yml's browser_e2e
+# leg runs setup/smoke.config.ts against dev pinned to the release candidate, and its result gates
+# the RC's promotion to staging and env-prod. It used to run here against each `preview`-labelled
+# PR's sandbox ("E2E Smoke Gate (preview)"); that tier was removed so integration and the
+# integration->main roll-up are never held on a browser run.
 #
 # HISTORY: from the day it merged until this fix every run of this workflow was a
 # startup_failure ("The nested job 'workflow-e2e' is requesting 'id-token: write', but is
@@ -44,8 +36,7 @@ name: e2e-pr-gate (Playwright suite gate)
 
 on:
   pull_request:
-    # `labeled` so adding `preview` to an open PR starts the smoke tier without a new push.
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened]
     branches: [integration]
   workflow_dispatch:
 
@@ -94,109 +85,11 @@ jobs:
           NODE_ENV: staging
         run: npx playwright test -c setup/staging.config.ts --list
 
-      - name: Collect the preview smoke tier
+      - name: Collect the SeqtoID smoke set (release-lane browser_e2e)
         working-directory: ./e2e
-        # Same collection check for the config smoke-preview runs. The URL is a placeholder the
-        # config requires; nothing contacts it under --list.
+        # Same collection check for the config rc-battery.yml's browser_e2e runs. The URL is a
+        # placeholder the config requires; nothing contacts it under --list.
         env:
-          NODE_ENV: preview
-          GAUNTLET_BASE_URL: https://pr-0.dev.seqtoid.org
-        run: npx playwright test -c setup/preview.config.ts --list
-
-  # Wait for THIS PR's preview sandbox to serve THIS PR's head commit before pointing the
-  # browser suite at it. Same-repo, preview-labelled PRs only (a fork PR gets no sandbox).
-  wait-for-sandbox:
-    name: Wait for PR preview sandbox
-    runs-on: ubuntu-24.04
-    if: >-
-      github.event_name == 'pull_request' &&
-      vars.E2E_PREVIEW_GATE_ENABLED != 'false' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      contains(github.event.pull_request.labels.*.name, 'preview')
-    permissions:
-      contents: read
-    outputs:
-      url: ${{ steps.wait.outputs.url }}
-    steps:
-      - name: Poll the sandbox until it serves the PR head commit
-        id: wait
-        # Health = the real page (`/`) answers 200/302 AND the build it serves is this PR's head.
-        # Never /health_check: that path is excluded from Rails host authorization and 200s while
-        # every real page 403s (build-pr-preview.yml). The served build comes from the layout's
-        # window.GIT_RELEASE_SHA (the image's baked GIT_VERSION = first 8 of the commit); without
-        # this a push to a labelled PR would smoke-test the PREVIOUS commit's sandbox, which keeps
-        # serving until Argo rolls the new image. The budget covers the image build (~5-10 min)
-        # plus provisioning (~10-15 min); override with vars.E2E_PREVIEW_WAIT_MINUTES.
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          WAIT_MINUTES: ${{ vars.E2E_PREVIEW_WAIT_MINUTES || '40' }}
-        run: |
-          set -uo pipefail
-          url="https://pr-${PR_NUMBER}.dev.seqtoid.org"
-          want="${HEAD_SHA:0:8}"
-          echo "url=${url}" >> "$GITHUB_OUTPUT"
-          deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
-          page="$(mktemp)"
-          served=""
-          while [ "$(date +%s)" -lt "$deadline" ]; do
-            code=$(curl -s -o "$page" -w '%{http_code}' --max-time 10 "${url}/" || echo 000)
-            served="$(sed -n 's/.*GIT_RELEASE_SHA = "\([0-9a-f]*\)".*/\1/p' "$page" | head -n1)"
-            if { [ "$code" = "200" ] || [ "$code" = "302" ]; } && [ "$served" = "$want" ]; then
-              echo "Sandbox ${url} serves ${want} (HTTP ${code})."
-              exit 0
-            fi
-            echo "not ready: HTTP ${code}, serving '${served:-unknown}', want ${want}"
-            sleep 20
-          done
-          echo "::error::Sandbox ${url} did not serve ${want} within ${WAIT_MINUTES} min (last: '${served:-unknown}')."
-          exit 1
-
-  smoke-preview:
-    name: E2E smoke on PR preview sandbox
-    needs: wait-for-sandbox
-    # Reuse the existing browser-suite workflow, pointed at the per-PR sandbox via the preview
-    # config (base-url -> GAUNTLET_BASE_URL). node-environment MUST be `preview`, never `staging`
-    # -- the whole point is to exercise the PR's own deployed code, not real staging. The preview
-    # config runs only e2e/tests/preview/ (login, my_data, upload page, read-only API): a fresh
-    # sandbox has no samples or pipeline results, so the full staging smoke set (CZI-era fixtures,
-    # retries 4x) cannot pass there and ran for hours. Target: a few minutes; hard cap 20.
-    # The callee's job permissions must be a subset of what is granted here, or GitHub refuses
-    # to start the WHOLE run (see HISTORY above).
-    uses: ./.github/workflows/e2e-automation.yml
-    permissions:
-      contents: read
-    with:
-      node-environment: preview
-      base-url: ${{ needs.wait-for-sandbox.outputs.url }}
-      test-category: smoke
-      should-run-with-feature-flags: false
-      timeout-minutes: 20
-    secrets: inherit
-
-  # The one check name to require for the smoke tier. Always reports, so a required check never
-  # sits "expected" on a PR that legitimately has no sandbox.
-  smoke-gate:
-    name: E2E Smoke Gate (preview)
-    if: ${{ always() }}
-    needs: [wait-for-sandbox, smoke-preview]
-    runs-on: ubuntu-24.04
-    permissions: {}
-    steps:
-      - name: Verdict
-        env:
-          WAIT: ${{ needs.wait-for-sandbox.result }}
-          SMOKE: ${{ needs.smoke-preview.result }}
-        run: |
-          set -euo pipefail
-          echo "wait-for-sandbox=${WAIT} smoke-preview=${SMOKE}"
-          if [ "$WAIT" = "skipped" ]; then
-            echo "No preview sandbox for this PR (no \`preview\` label, fork PR, or tier disabled): nothing to smoke."
-            exit 0
-          fi
-          if [ "$WAIT" = "success" ] && [ "$SMOKE" = "success" ]; then
-            echo "Smoke passed against this PR's preview sandbox."
-            exit 0
-          fi
-          echo "::error::Preview smoke did not pass (wait-for-sandbox=${WAIT}, smoke-preview=${SMOKE})."
-          exit 1
+          NODE_ENV: smoke
+          GAUNTLET_BASE_URL: https://dev.seqtoid.org
+        run: npx playwright test -c setup/smoke.config.ts --list
