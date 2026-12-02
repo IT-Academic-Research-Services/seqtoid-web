@@ -135,7 +135,7 @@ class CheckPipelineRuns
   def self.create_sample_for_benchmark(s3_bucket, s3_key, pipeline_commit, web_commit, bm_pipeline_branch, bm_user, bm_project, bm_host, bm_comment, t_now)
     # metadata.json is produced by idseq-bench
     s3_path = "s3://#{s3_bucket}/#{s3_key}"
-    raw_metadata = `aws s3 cp #{s3_path}/metadata.json -`
+    raw_metadata = S3Util.get_s3_file(s3_path, level: :warn)
     metadata = parse_json_or_nil(raw_metadata, "benchmark metadata #{s3_path}")
     if metadata.nil? || metadata['fastqs'].nil?
       raise "Refusing to create benchmark sample: missing or unparseable metadata.json at #{s3_path}."
@@ -225,7 +225,7 @@ class CheckPipelineRuns
 
   def self.benchmark_update(t_now)
     Rails.logger.info("Benchmark update.")
-    config = parse_json_or_nil(`aws s3 cp s3://#{IDSEQ_BENCH_BUCKET}/#{IDSEQ_BENCH_KEY_CONFIG} -`, "benchmark config")
+    config = parse_json_or_nil(S3Util.get_s3_file("s3://#{IDSEQ_BENCH_BUCKET}/#{IDSEQ_BENCH_KEY_CONFIG}", level: :warn), "benchmark config")
     unless config && config['active_benchmarks']
       Rails.logger.info("Benchmark config unavailable or empty; skipping benchmark update.")
       return
