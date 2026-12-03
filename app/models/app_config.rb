@@ -99,6 +99,12 @@ class AppConfig < ApplicationRecord
   # anything but "1" => no email; the denial is still recorded and the applicant's CZ ID transfer request is
   # still discarded. Turning this on also requires working outbound mail in the environment.
   SEND_SIGNUP_DENIAL_EMAIL = 'send_signup_denial_email'.freeze
+  # Applicant status emails (SignupStatusMailer: approved / pending / denied). OFF unless "1". While off,
+  # nothing is sent and nothing is stamped, so every applicant who reached a status stays eligible and is
+  # emailed later by `rake signup_status_emails:send_held` (the SES cutover flow: keep this off during the
+  # migration, run the rake task once mail works, then turn this on). Needs working outbound mail (SES) on
+  # BOTH the web pods (approved) and the screening worker (pending, denied).
+  SIGNUP_STATUS_EMAILS = 'signup_status_emails'.freeze
   # When this is "1", all requests other than the landing page will be re-directed to the maintenance page.
   DISABLE_SITE_FOR_MAINTENANCE = 'disable_site_for_maintenance'.freeze
   # When this is "1", the Video Tour banner on the landing page will be shown.
