@@ -20,6 +20,23 @@ RSpec.describe ProvisionScreenedAccountJob do
       described_class.new.run(payload)
     end
 
+    it 'sends the approved status email for the new account only' do
+      allow(User).to receive(:find_by).and_return(nil)
+      user = build_stubbed(:user, email: 'jane@ucsf.edu')
+      allow(UserFactoryService).to receive(:new).and_return(instance_double(UserFactoryService, call: user))
+      expect(ExportControl::SignupStatusEmails).to receive(:approved).with(user)
+
+      described_class.new.run(payload)
+    end
+
+    it 'does not send the approved status email when the account already existed' do
+      existing = build_stubbed(:user, email: 'jane@ucsf.edu', export_control_cleared_at: 1.day.ago)
+      allow(User).to receive(:find_by).with(email: 'jane@ucsf.edu').and_return(existing)
+      expect(ExportControl::SignupStatusEmails).not_to receive(:approved)
+
+      described_class.new.run(payload)
+    end
+
     it 'saves the institution from the signup form on the new account' do
       allow(User).to receive(:find_by).and_return(nil)
       factory = instance_double(UserFactoryService, call: nil)

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_11_10_000001) do
+ActiveRecord::Schema[7.2].define(version: 2026_12_03_000002) do
   create_table "accession_coverage_stats", charset: "utf8mb3", collation: "utf8mb3_unicode_ci", force: :cascade do |t|
     t.bigint "pipeline_run_id", null: false, comment: "The id of the pipeline run the coverage stats were generated from"
     t.string "accession_id", null: false, comment: "The NCBI GenBank id of the accession the coverage stats were created for"
@@ -213,6 +213,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_11_10_000001) do
     t.string "reinstated_by"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.datetime "status_email_sent_at"
     t.index ["subject_ref"], name: "index_denied_signups_on_subject_ref"
   end
 
@@ -496,6 +497,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_11_10_000001) do
     t.string "soptionalid"
     t.integer "screen_attempts", default: 0, null: false
     t.datetime "last_screen_attempt_at"
+    t.datetime "status_email_sent_at"
     t.index ["subject_ref", "status"], name: "index_pending_signups_on_subject_ref_and_status"
   end
 
@@ -976,6 +978,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_11_10_000001) do
     t.boolean "wants_czid_data_transferred", default: false, null: false
     t.string "czid_account_email", comment: "Email on the user's existing CZ ID account, for the data-transfer request (SMP-1901). May differ from :email."
     t.datetime "export_control_cleared_at", comment: "When this account passed Visual Compliance screening. NULL = not screened/cleared; project sharing refuses it."
+    t.datetime "signup_approved_email_sent_at"
     t.index ["email"], name: "index_users_on_email", unique: true
   end
 

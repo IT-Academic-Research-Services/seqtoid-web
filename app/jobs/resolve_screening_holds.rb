@@ -207,13 +207,15 @@ class ResolveScreeningHolds
     ExportControl::ScreeningServiceClient.post_signed(url, body)
     if decision == PendingSignup::DECISION_DENIED
       hold = Array(holds).first
-      signup.archive_denied!(
+      denied = signup.archive_denied!(
         reason: hold&.reason || Hold::REASON_SCREENING_HIT,
         decided_by: DeniedSignup::DECIDED_BY_OFFICER,
         resolution_status: verdict&.shstatus,
         screening_result_id: screening_result&.id,
         hold_id: hold&.id
       )
+      # "SeqtoID Access Request Denied". Never raises; no-op while the switch is off.
+      ExportControl::SignupStatusEmails.denied(denied)
     else
       signup.resolve!(decision: decision)
     end

@@ -307,6 +307,16 @@ RSpec.describe ResolveScreeningHolds, type: :job do
       expect(captured['account']['email']).to eq('applicant@ucsf.edu')
     end
 
+    it 'hands the officer denial to the denied status email' do
+      held_subject(sdistributedid: '900006', subject_ref: 'User:905')
+      create(:pending_signup, subject_ref: 'User:905', callback_url: 'http://web/internal/v1/screening_result')
+      allow(ExportControl::ScreeningServiceClient).to receive(:post_signed)
+      expect(ExportControl::SignupStatusEmails).to receive(:denied)
+        .with(having_attributes(subject_ref: 'User:905', decided_by: DeniedSignup::DECIDED_BY_OFFICER))
+
+      run_with([verdict(status: 'True Hit', shresult_id: '900006')])
+    end
+
     it 'MOVES the denied signup into denied_signups (kept as a compliance record, not left pending)' do
       sr, hold = held_subject(sdistributedid: '900005', subject_ref: 'User:904')
       create(:pending_signup, subject_ref: 'User:904', callback_url: 'http://web/internal/v1/screening_result')
