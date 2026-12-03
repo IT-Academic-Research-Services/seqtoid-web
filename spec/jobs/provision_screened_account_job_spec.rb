@@ -42,6 +42,45 @@ RSpec.describe ProvisionScreenedAccountJob do
       described_class.new.run(payload.merge('account' => account.merge('institution' => long_name)))
     end
 
+    # A cleared applicant whose typed name fails the User name validation (periods, digits, parentheses,
+    # letters outside Latin-1) used to be turned into a silent denial. The name is normalized instead.
+    {
+      "Dr. Jane O'Neil" => "Dr Jane O'Neil",
+      'José Núñez' => 'José Núñez',
+      'Li 2' => 'Li',
+      '(Ann)' => 'Ann',
+      'Łukasz  Wałęsa' => 'Lukasz Walesa',
+      'Smith, J.R.' => 'Smith J R',
+    }.each do |typed, expected|
+      it "normalizes the name #{typed.inspect} to #{expected.inspect} so the account is created" do
+        allow(User).to receive(:find_by).and_return(nil)
+        factory = instance_double(UserFactoryService, call: nil)
+        expect(UserFactoryService).to receive(:new).with(hash_including(name: expected)).and_return(factory)
+        expect(User.new(name: expected).tap(&:validate).errors[:name]).to be_empty
+
+        described_class.new.run(payload.merge('account' => account.merge('name' => typed)))
+      end
+    end
+
+    it 'falls back to the email local-part when nothing usable is left of the name' do
+      allow(User).to receive(:find_by).and_return(nil)
+      factory = instance_double(UserFactoryService, call: nil)
+      expect(UserFactoryService).to receive(:new).with(hash_including(name: 'jane')).and_return(factory)
+
+      described_class.new.run(payload.merge('account' => account.merge('name' => '123 (#)')))
+    end
+
+    it 'creates a real account for a name with a period (no denial)' do
+      allow(Auth0UserManagementHelper).to receive(:create_auth0_user).and_return({ 'user_id' => 'auth0|x' })
+      allow_any_instance_of(UserFactoryService).to receive(:send_activation_email)
+      allow_any_instance_of(UserFactoryService).to receive(:record_new_user_in_airtable)
+      expect_any_instance_of(described_class).not_to receive(:deny)
+
+      described_class.new.run(payload.merge('account' => account.merge('name' => 'Dr. Jane Doe')))
+
+      expect(User.find_by(email: 'jane@ucsf.edu')&.name).to eq('Dr Jane Doe')
+    end
+
     it 'marks an existing account cleared instead of creating another one' do
       user = create(:user, email: 'jane@ucsf.edu')
       expect(user.export_control_cleared_at).to be_nil
@@ -170,6 +209,8 @@ RSpec.describe ProvisionScreenedAccountJob do
 
       expect_any_instance_of(described_class).to receive(:deny).and_call_original
       expect(UserMailer).not_to receive(:account_creation_denied)
+      expect(ExportControl::ScreeningAudit).to receive(:report_failure)
+        .with('signup.provision_invalid', hash_including(correlation_id: 'Signup:x', invalid_attributes: 'email'))
 
       expect { described_class.new.run(approved) }.not_to raise_error
     end
