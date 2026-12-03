@@ -15,6 +15,12 @@ class ProvisionScreenedAccountJob
   # with no account. The full value is still in the applicant's screening record.
   USER_INSTITUTION_MAX_LENGTH = 100
 
+  # Mirrors the User name validation (app/models/user.rb): letters (incl. Latin-1 accents), apostrophes,
+  # dashes and spaces only. The signup form accepts free text, so a real applicant's name can contain a
+  # period ("Dr. Jane"), a digit, parentheses or a letter outside that range. Such a name must never turn a
+  # CLEARED applicant into a denial, so it is normalized to the allowed set before the account is built.
+  USER_NAME_ALLOWED_CHAR = /[- 'a-zA-Z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u00FF]/
+
   def self.enqueue(payload)
     Resque.enqueue(self, payload)
   end
@@ -51,7 +57,7 @@ class ProvisionScreenedAccountJob
 
     user = UserFactoryService.new(
       email: email,
-      name: account['name'],
+      name: user_name_for(account, email),
       # The applicant gave their institution on the signup form and it rides through screening in the
       # account payload, but it was dropped here, so every screened account was created with none.
       institution: institution_for(account),
@@ -67,6 +73,11 @@ class ProvisionScreenedAccountJob
     # is normal (they did not use the signup form, or it was already claimed) and must never fail
     # provisioning -- the account and activation email above have already succeeded.
     apply_czid_transfer_request(user)
+
+    # "SeqtoID Access Approved" -- points the applicant at the separate Auth0 set-password email sent by
+    # UserFactoryService above. New accounts only (an existing account was already told). Never raises;
+    # no-op while the switch is off.
+    ExportControl::SignupStatusEmails.approved(user) if user.present?
   rescue ActiveRecord::RecordInvalid => e
     # SMP-1902 -- the account failed model validation (e.g. a blocked personal/temporary email domain that
     # was not caught at the signup form: an admin/older screened request, or the flag flipped on after
@@ -76,6 +87,12 @@ class ProvisionScreenedAccountJob
     Rails.logger.warn(
       "[ProvisionScreenedAccountJob] #{correlation_id} provisioning rejected -- denying " \
       "(#{e.record&.errors&.full_messages&.to_sentence})"
+    )
+    # A cleared applicant who ends up without an account must never be silent: report which attributes
+    # failed (attribute names only, never their values) so it is visible in logs and Sentry.
+    ExportControl::ScreeningAudit.report_failure(
+      "signup.provision_invalid", error: e, correlation_id: correlation_id,
+                                  invalid_attributes: e.record&.errors&.attribute_names&.join(",")
     )
     deny(account)
   end
@@ -110,6 +127,24 @@ class ProvisionScreenedAccountJob
   rescue StandardError => e
     ExportControl::ScreeningAudit.report_failure("signup.denial_email_failed", error: e)
     raise
+  end
+
+  # The applicant's name, reduced to what the User model accepts. Each character outside the allowed set is
+  # transliterated to ASCII when possible (e.g. "\u0142" -> "l") and otherwise replaced by a space; runs of
+  # spaces are collapsed. Allowed accented letters are kept as typed. Falls back to the email local-part
+  # (same normalization), and finally nil, which the model allows.
+  def user_name_for(account, email)
+    normalize_user_name(account['name']).presence ||
+      normalize_user_name(email.to_s.split('@').first.to_s.tr('._+', '   ')).presence
+  end
+
+  def normalize_user_name(raw)
+    raw.to_s.each_char.map do |char|
+      next char if char.match?(USER_NAME_ALLOWED_CHAR)
+
+      ascii = I18n.transliterate(char, replacement: ' ')
+      ascii.each_char.all? { |c| c.match?(USER_NAME_ALLOWED_CHAR) } ? ascii : ' '
+    end.join.squeeze(' ').strip
   end
 
   def institution_for(account)
