@@ -44,6 +44,13 @@ RSpec.describe ProcessScreeningJob do
     described_class.new.run(payload)
   end
 
+  it 'hands the new held signup to the pending status email' do
+    allow(svc).to receive(:screen_if_enabled).and_return(outcome(:held))
+    expect(ExportControl::SignupStatusEmails).to receive(:pending)
+      .with(having_attributes(subject_ref: 'User:42'))
+    described_class.new.run(payload)
+  end
+
   it 'HOLDS the applicant signup (PendingSignup) for later resolution when held' do
     allow(svc).to receive(:screen_if_enabled).and_return(outcome(:held))
     expect { described_class.new.run(payload) }.to change(PendingSignup, :count).by(1)

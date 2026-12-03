@@ -67,6 +67,11 @@ class ProvisionScreenedAccountJob
     # is normal (they did not use the signup form, or it was already claimed) and must never fail
     # provisioning -- the account and activation email above have already succeeded.
     apply_czid_transfer_request(user)
+
+    # "SeqtoID Access Approved" -- points the applicant at the separate Auth0 set-password email sent by
+    # UserFactoryService above. New accounts only (an existing account was already told). Never raises;
+    # no-op while the switch is off.
+    ExportControl::SignupStatusEmails.approved(user) if user.present?
   rescue ActiveRecord::RecordInvalid => e
     # SMP-1902 -- the account failed model validation (e.g. a blocked personal/temporary email domain that
     # was not caught at the signup form: an admin/older screened request, or the flag flipped on after
