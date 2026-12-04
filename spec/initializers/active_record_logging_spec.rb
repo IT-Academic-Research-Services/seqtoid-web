@@ -97,7 +97,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
     end
 
     it "wraps write with Logging.capture_console specifying the ActiveRecord::Migration module and write method" do
-      expect(Logging).to receive(:capture_console).with(module: "ActiveRecord::Migration", method: "write").and_call_original
+      expect(Logging).to receive(:capture_console).with(module: "ActiveRecord::Migration", function: "write").and_call_original
       expect(migration).to receive(:original_write).with("== 1 TestMigration: migrating ==").and_call_original
 
       migration.write("== 1 TestMigration: migrating ==")
@@ -107,7 +107,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
       migration.verbose = true
       expect(Rails.logger).to receive(:info).with(
         "migrating test",
-        hash_including(module: "ActiveRecord::Migration", method: "write", stream: "stdout")
+        hash_including(module: "ActiveRecord::Migration", function: "write", stream: "stdout")
       )
 
       migration.write("migrating test")
@@ -120,7 +120,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
     it "wraps create in Logging.capture_console specifying the ActiveRecord::Tasks::DatabaseTasks module and create method" do
       config = { "adapter" => "mysql2", "database" => "test_db" }
 
-      expect(Logging).to receive(:capture_console).with(module: "ActiveRecord::Tasks::DatabaseTasks", method: "create").and_call_original
+      expect(Logging).to receive(:capture_console).with(module: "ActiveRecord::Tasks::DatabaseTasks", function: "create").and_call_original
       expect(ActiveRecord::Tasks::DatabaseTasks).to receive(:original_create).with(config, :extra_arg)
 
       ActiveRecord::Tasks::DatabaseTasks.create(config, :extra_arg)
@@ -135,7 +135,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
       expect(Rails.logger).to receive(:info).with(
         "Database test_db created",
-        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", method: "create", stream: "stdout")
+        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", function: "create", stream: "stdout")
       )
 
       ActiveRecord::Tasks::DatabaseTasks.create(config)
@@ -150,7 +150,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
       expect(Rails.logger).to receive(:warn).with(
         "Database test_db warning",
-        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", method: "create", stream: "stderr")
+        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", function: "create", stream: "stderr")
       )
 
       ActiveRecord::Tasks::DatabaseTasks.create(config)
@@ -159,7 +159,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
   describe "ActiveRecord::Tasks::DatabaseTasks.create_all" do
     it "wraps create_all in Logging.capture_console specifying the create_all method" do
-      expect(Logging).to receive(:capture_console).with(module: "ActiveRecord::Tasks::DatabaseTasks", method: "create_all").and_call_original
+      expect(Logging).to receive(:capture_console).with(module: "ActiveRecord::Tasks::DatabaseTasks", function: "create_all").and_call_original
       expect(ActiveRecord::Tasks::DatabaseTasks).to receive(:original_create_all)
 
       ActiveRecord::Tasks::DatabaseTasks.create_all
@@ -172,7 +172,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
       expect(Rails.logger).to receive(:info).with(
         "All databases created",
-        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", method: "create_all", stream: "stdout")
+        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", function: "create_all", stream: "stdout")
       )
 
       ActiveRecord::Tasks::DatabaseTasks.create_all
@@ -185,7 +185,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
       expect(Rails.logger).to receive(:warn).with(
         "Create all warning",
-        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", method: "create_all", stream: "stderr")
+        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", function: "create_all", stream: "stderr")
       )
 
       ActiveRecord::Tasks::DatabaseTasks.create_all
@@ -196,7 +196,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
     it "wraps drop in Logging.capture_console specifying the ActiveRecord::Tasks::DatabaseTasks module and drop method" do
       config = { "adapter" => "mysql2", "database" => "test_db" }
 
-      expect(Logging).to receive(:capture_console).with(module: "ActiveRecord::Tasks::DatabaseTasks", method: "drop").and_call_original
+      expect(Logging).to receive(:capture_console).with(module: "ActiveRecord::Tasks::DatabaseTasks", function: "drop").and_call_original
       expect(ActiveRecord::Tasks::DatabaseTasks).to receive(:original_drop).with(config, :extra_arg)
 
       ActiveRecord::Tasks::DatabaseTasks.drop(config, :extra_arg)
@@ -211,7 +211,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
       expect(Rails.logger).to receive(:info).with(
         "Database test_db dropped",
-        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", method: "drop", stream: "stdout")
+        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", function: "drop", stream: "stdout")
       )
 
       ActiveRecord::Tasks::DatabaseTasks.drop(config)
@@ -226,7 +226,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
       expect(Rails.logger).to receive(:warn).with(
         "Database test_db drop warning",
-        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", method: "drop", stream: "stderr")
+        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", function: "drop", stream: "stderr")
       )
 
       ActiveRecord::Tasks::DatabaseTasks.drop(config)
@@ -235,7 +235,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
   describe "ActiveRecord::Tasks::DatabaseTasks.drop_all" do
     it "wraps drop_all in Logging.capture_console specifying the drop_all method" do
-      expect(Logging).to receive(:capture_console).with(module: "ActiveRecord::Tasks::DatabaseTasks", method: "drop_all").and_call_original
+      expect(Logging).to receive(:capture_console).with(module: "ActiveRecord::Tasks::DatabaseTasks", function: "drop_all").and_call_original
       expect(ActiveRecord::Tasks::DatabaseTasks).to receive(:original_drop_all)
 
       ActiveRecord::Tasks::DatabaseTasks.drop_all
@@ -248,7 +248,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
       expect(Rails.logger).to receive(:info).with(
         "All databases dropped",
-        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", method: "drop_all", stream: "stdout")
+        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", function: "drop_all", stream: "stdout")
       )
 
       ActiveRecord::Tasks::DatabaseTasks.drop_all
@@ -261,7 +261,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
       expect(Rails.logger).to receive(:warn).with(
         "Drop all warning",
-        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", method: "drop_all", stream: "stderr")
+        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", function: "drop_all", stream: "stderr")
       )
 
       ActiveRecord::Tasks::DatabaseTasks.drop_all
@@ -270,7 +270,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
   describe "ActiveRecord::Tasks::DatabaseTasks.migrate_status" do
     it "wraps migrate_status in Logging.capture_console specifying the migrate_status method" do
-      expect(Logging).to receive(:capture_console).with(module: "ActiveRecord::Tasks::DatabaseTasks", method: "migrate_status").and_call_original
+      expect(Logging).to receive(:capture_console).with(module: "ActiveRecord::Tasks::DatabaseTasks", function: "migrate_status").and_call_original
       expect(ActiveRecord::Tasks::DatabaseTasks).to receive(:original_migrate_status)
 
       ActiveRecord::Tasks::DatabaseTasks.migrate_status
@@ -283,7 +283,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
       expect(Rails.logger).to receive(:info).with(
         "Status: up",
-        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", method: "migrate_status", stream: "stdout")
+        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", function: "migrate_status", stream: "stdout")
       )
 
       ActiveRecord::Tasks::DatabaseTasks.migrate_status
@@ -296,7 +296,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
       expect(Rails.logger).to receive(:warn).with(
         "Status error",
-        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", method: "migrate_status", stream: "stderr")
+        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", function: "migrate_status", stream: "stderr")
       )
 
       ActiveRecord::Tasks::DatabaseTasks.migrate_status
@@ -305,7 +305,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
   describe "ActiveRecord::Tasks::DatabaseTasks.purge_all" do
     it "wraps purge_all in Logging.capture_console specifying the purge_all method" do
-      expect(Logging).to receive(:capture_console).with(module: "ActiveRecord::Tasks::DatabaseTasks", method: "purge_all").and_call_original
+      expect(Logging).to receive(:capture_console).with(module: "ActiveRecord::Tasks::DatabaseTasks", function: "purge_all").and_call_original
       expect(ActiveRecord::Tasks::DatabaseTasks).to receive(:original_purge_all)
 
       ActiveRecord::Tasks::DatabaseTasks.purge_all
@@ -318,7 +318,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
       expect(Rails.logger).to receive(:info).with(
         "Purged all databases",
-        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", method: "purge_all", stream: "stdout")
+        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", function: "purge_all", stream: "stdout")
       )
 
       ActiveRecord::Tasks::DatabaseTasks.purge_all
@@ -331,7 +331,7 @@ RSpec.describe "config/initializers/active_record_logging.rb" do
 
       expect(Rails.logger).to receive(:warn).with(
         "Purge warning",
-        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", method: "purge_all", stream: "stderr")
+        hash_including(module: "ActiveRecord::Tasks::DatabaseTasks", function: "purge_all", stream: "stderr")
       )
 
       ActiveRecord::Tasks::DatabaseTasks.purge_all

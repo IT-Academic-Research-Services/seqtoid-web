@@ -92,19 +92,22 @@ class ApplicationController < ActionController::Base
   end
 
   # Rails method for adding to logging
-  # def append_info_to_payload(payload)
-  #   super
-  #   # NOTE: now located in http.remote_ip, and controlled by semantic_logger
-  #   payload[:remote_ip] = request.remote_ip
-  #   # This is redundant with set_current_context_for_logging!, which captures the user data across threads/fibers
-  #   if current_user
-  #     payload[:usr] ||= {
-  #       id: current_user.id,
-  #       name: current_user.name,
-  #       email: current_user.email,
-  #     }.compact
-  #   end
-  # end
+  def append_info_to_payload(payload)
+    super
+    # NOTE: now located in http.remote_ip, and controlled by semantic_logger.
+    # payload[:remote_ip] = request.remote_ip
+
+    # This seems redundant with set_current_context_for_logging!, which captures the user data across threads/fibers.
+    # But it also keeps the user in context _after_ the set_current_context_for_logging! call completes.
+    # IE: The final log message saying the request "Completed" needs this.
+    if current_user
+      payload[:usr] ||= {
+        id: current_user.id,
+        name: current_user.name.presence,
+        email: current_user.email.presence,
+      }.compact
+    end
+  end
 
   def disable_header_navigation
     @disable_header_navigation = true
