@@ -42,6 +42,31 @@ describe("logUtil.ts logError", () => {
     expect(Sentry.captureException).not.toHaveBeenCalled();
   });
 
+  // Sentry.captureMessage defaults to "info", which the beforeSend in index.tsx drops; callers that
+  // must reach Sentry (the upload modals) pass level "error".
+  it("passes a provided level to captureMessage", () => {
+    logError({ message: "upload failed", details: { id: 3 }, level: "error" });
+    expect(Sentry.captureMessage).toHaveBeenCalledWith("upload failed", {
+      level: "error",
+      extra: { id: 3 },
+    });
+  });
+
+  it("passes a provided level when the exception is not an Error", () => {
+    const exception = ["create failed"] as unknown as Error;
+    logError({ message: "create errors", exception, level: "error" });
+    expect(Sentry.captureMessage).toHaveBeenCalledWith("create errors", {
+      level: "error",
+      extra: { exception: '["create failed"]' },
+    });
+  });
+
+  it("leaves the level unset when none is provided (Sentry's default applies)", () => {
+    logError({ message: "no level" });
+    const [, context] = (Sentry.captureMessage as jest.Mock).mock.calls[0];
+    expect(context.level).toBeUndefined();
+  });
+
   it("defaults details to an empty object", () => {
     logError({ message: "no details" });
     expect(Sentry.captureMessage).toHaveBeenCalledWith("no details", {
