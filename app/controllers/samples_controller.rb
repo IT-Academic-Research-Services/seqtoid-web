@@ -826,15 +826,26 @@ class SamplesController < ApplicationController
       end
     end
 
-    upload_errors, samples = upload_samples_with_metadata(samples_to_upload, metadata, current_user).values_at("errors", "samples")
+    upload_errors, samples, metadata_failed_sample_ids = upload_samples_with_metadata(samples_to_upload, metadata, current_user)
+                                                         .values_at("errors", "samples", "metadata_failed_sample_ids")
 
     errors.concat(upload_errors)
 
-    # After creation, if a sample is missing required metadata, destroy it.
+    # After creation, destroy a sample whose metadata could not all be saved, or that is missing required
+    # metadata. Keeping it would leave a sample the client may never upload files for (it reports the
+    # errors and stops), which the stalled-upload sweep later marks LOCAL_UPLOAD_FAILED -- and whose name
+    # then blocks the user's retry, since sample names are unique per project.
     # TODO(mark): Move this logic into a validator in the model in the future.
     # Hard to do right now because this isn't launched yet, and also many existing samples don't have required metadata.
     removed_samples = []
     samples.includes(host_genome: [:metadata_fields], project: [:metadata_fields], metadata: [:metadata_field]).each do |sample|
+      if Array(metadata_failed_sample_ids).include?(sample.id)
+        errors << SampleUploadErrors.metadata_not_saved(sample)
+        sample.destroy
+        removed_samples << sample
+        next
+      end
+
       missing_required_metadata_fields = sample.missing_required_metadata_fields
       unless missing_required_metadata_fields.empty?
         errors << SampleUploadErrors.missing_required_metadata(sample, missing_required_metadata_fields.pluck(:name))
@@ -872,6 +883,9 @@ class SamplesController < ApplicationController
       end
       resp = { samples: web_samples, sample_ids: samples.pluck(:id), errors: errors }
     end
+
+    # Lets the web uploader mark the samples it asked for but that were not kept as failed.
+    resp[:errored_sample_names] = removed_samples.map(&:name) if client == "web"
 
     if client != "web" && samples.any?
       v2_samples = samples.map do |sample|
