@@ -35,7 +35,7 @@ RSpec.describe LogUtil do
                                       error: hash_including(:stack, kind: ZeroDivisionError.name, message: zero_division_message),
                                       level: "error",
                                       message: "#{zero_division_error.class}: #{zero_division_message}")
-      expect(json_logs[0]).not_to include(:detail1, :detail2, :detail3)
+      expect(json_logs[0]).not_to include(:payload)
     end
 
     it "should log exception with message and details" do
@@ -54,7 +54,7 @@ RSpec.describe LogUtil do
                                       error: hash_including(:stack, kind: ZeroDivisionError.name, message: zero_division_message),
                                       level: "error",
                                       message: "#{zero_division_error.class}: #{zero_division_message}",
-                                      payload: { message: "This is a fake message", **details })
+                                      payload: { message: message, **details })
     end
 
     it "should log error with details at requested level" do
@@ -73,7 +73,7 @@ RSpec.describe LogUtil do
                                       error: hash_including(:stack, kind: ZeroDivisionError.name, message: zero_division_message),
                                       level: "debug",
                                       message: "#{zero_division_error.class}: #{zero_division_message}",
-                                      payload: { message: "This is a fake message", **details })
+                                      payload: { message: message, **details })
     end
   end
 
@@ -93,8 +93,8 @@ RSpec.describe LogUtil do
       expect(json_logs[0]).to include(environment: "test",
                                       error: hash_including(:stack, kind: ZeroDivisionError.name, message: zero_division_message),
                                       level: "error",
-                                      message: "#{zero_division_error.class}: #{zero_division_message}")
-      expect(json_logs[0]).not_to include(:detail1, :detail2, :detail3)
+                                      message: "#{zero_division_error.class}: #{zero_division_message}",
+                                      payload: { message: message })
     end
 
     it "should log error with details" do
@@ -113,7 +113,7 @@ RSpec.describe LogUtil do
                                       error: hash_including(:stack, kind: ZeroDivisionError.name, message: zero_division_message),
                                       level: "error",
                                       message: "#{zero_division_error.class}: #{zero_division_message}",
-                                      payload: { message: "This is a fake message", **details })
+                                      payload: { message: message, **details })
     end
 
     it "should log message if exception is missing" do
@@ -149,7 +149,7 @@ RSpec.describe LogUtil do
       expect(json_logs[0]).to include(environment: "test",
                                       level: "info",
                                       message: message)
-      expect(json_logs[0]).not_to include(:error)
+      expect(json_logs[0]).not_to include(:error, :payload)
     end
 
     it "should log message with details" do
