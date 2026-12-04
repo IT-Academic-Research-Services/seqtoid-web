@@ -5,7 +5,7 @@ class LogUtil
     begin
       Rails.logger.send(
         level,
-        message.presence || exception.to_s,
+        message.presence,
         kwargs.compact,
         exception
       )
@@ -27,6 +27,8 @@ class LogUtil
     )
   end
 
+  # If you want to report a message rather than an exception you can use the log_message method.
+  # TODO: Obsolete this, and use log_exception() or log_message() instead
   def self.log_error(message, exception: nil, **kwargs)
     if exception.nil?
       log_message(message, level: :error, **kwargs)
@@ -35,8 +37,6 @@ class LogUtil
     end
   end
 
-  # If you want to report a message rather than an exception you can use the log_message method.
-  # TODO: Obsolete this, and use log_exception() or log_message() instead
   # The message is ALWAYS written to the structured app log (Rails.logger.info -> stdout ->
   # CloudWatch/Loki/Grafana), so the operational signal is durably captured for monitoring. (SMP-1596/1597/1598).
   def self.log_message(message, level: :info, **kwargs)

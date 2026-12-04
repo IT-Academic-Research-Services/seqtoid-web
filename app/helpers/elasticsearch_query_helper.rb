@@ -109,6 +109,7 @@ module ElasticsearchQueryHelper
       if response['errors']
         LogUtil.log_message(
           "Some bulk updates of last_read_at failed for #{pipeline_run_ids}_#{background_id}",
+          level: :warn,
           pipeline_run_ids: pipeline_run_ids,
           background_id: background_id,
           items: response['items'],
@@ -322,7 +323,7 @@ module ElasticsearchQueryHelper
         "pipeline_runs": {
           "terms": {
             "field": "pipeline_run_id",
-            "size": pipeline_run_ids.length(),
+            "size": pipeline_run_ids.length,
           },
           "aggs": {
             "top_taxons_by_rpm": {
@@ -1021,7 +1022,7 @@ module ElasticsearchQueryHelper
     taxon_tags
   )
     if taxon_tags&.include?("known_pathogens")
-      pathogen_tax_ids = PathogenList.find_by(is_global: true).fetch_list_version().fetch_pathogens_info().pluck(:tax_id)
+      pathogen_tax_ids = PathogenList.find_by(is_global: true).fetch_list_version.fetch_pathogens_info.pluck(:tax_id)
       return [
         {
           "terms": {
@@ -1147,7 +1148,7 @@ module ElasticsearchQueryHelper
 
   def self.organize_data_by_pr(es_results, pr_id_to_sample_id)
     # create result hash for all pipeline runs that were requested
-    pipeline_runs = PipelineRun.where(id: pr_id_to_sample_id.keys().uniq).includes([:sample])
+    pipeline_runs = PipelineRun.where(id: pr_id_to_sample_id.keys.uniq).includes([:sample])
     result_hash = pipeline_runs.index_by(&:id).map { |id, pr| [id, { "pr" => pr, "taxon_counts" => [], "sample_id" => pr_id_to_sample_id[id] }] }.to_h
 
     # populate the taxon_counts for each pipeline run that has taxons that passed the filters
