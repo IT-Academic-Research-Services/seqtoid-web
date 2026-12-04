@@ -16,7 +16,7 @@ class ActiveRecord::Migration
   alias original_write write
 
   def write(text = "")
-    Logging.capture_console(module: "ActiveRecord::Migration", method: "write") do
+    Logging.capture_console(module: "ActiveRecord::Migration", function: "write") do
       original_write(text)
     end
   end
@@ -31,37 +31,37 @@ module ActiveRecord::Tasks::DatabaseTasks
   alias original_purge_all purge_all
 
   def create(configuration, *arguments)
-    Logging.capture_console(module: "ActiveRecord::Tasks::DatabaseTasks", method: "create") do
+    Logging.capture_console(module: "ActiveRecord::Tasks::DatabaseTasks", function: "create") do
       original_create(configuration, *arguments)
     end
   end
 
   def create_all
-    Logging.capture_console(module: "ActiveRecord::Tasks::DatabaseTasks", method: "create_all") do
+    Logging.capture_console(module: "ActiveRecord::Tasks::DatabaseTasks", function: "create_all") do
       original_create_all
     end
   end
 
   def drop(configuration, *arguments)
-    Logging.capture_console(module: "ActiveRecord::Tasks::DatabaseTasks", method: "drop") do
+    Logging.capture_console(module: "ActiveRecord::Tasks::DatabaseTasks", function: "drop") do
       original_drop(configuration, *arguments)
     end
   end
 
   def drop_all
-    Logging.capture_console(module: "ActiveRecord::Tasks::DatabaseTasks", method: "drop_all") do
+    Logging.capture_console(module: "ActiveRecord::Tasks::DatabaseTasks", function: "drop_all") do
       original_drop_all
     end
   end
 
   def migrate_status
-    Logging.capture_console(module: "ActiveRecord::Tasks::DatabaseTasks", method: "migrate_status") do
+    Logging.capture_console(module: "ActiveRecord::Tasks::DatabaseTasks", function: "migrate_status") do
       original_migrate_status
     end
   end
 
   def purge_all
-    Logging.capture_console(module: "ActiveRecord::Tasks::DatabaseTasks", method: "purge_all") do
+    Logging.capture_console(module: "ActiveRecord::Tasks::DatabaseTasks", function: "purge_all") do
       original_purge_all
     end
   end
