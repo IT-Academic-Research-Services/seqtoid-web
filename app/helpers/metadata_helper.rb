@@ -407,6 +407,14 @@ module MetadataHelper
           error_aggregator.add_error(:invalid_key_for_host_genome, [index + 1, sample.name, sample.host_genome_name, field])
         end
 
+        # Too long to store. Known fields report this from model validation (which also handles locations,
+        # whose raw input is replaced before saving); a column with no field yet will become a custom
+        # string field that stores the value as-is, so check its length directly.
+        if val_errors[:value_too_long].present? || (val_field.nil? && value.is_a?(String) && value.length > Metadatum::MAX_VALUE_LENGTH)
+          error_key = error_aggregator.create_value_too_long_error_group_for_column(field, col_index + 1, Metadatum::MAX_VALUE_LENGTH)
+          error_aggregator.add_error(error_key, [index + 1, sample.name, value.to_s.truncate(60)])
+        end
+
         if val_errors[:raw_value].present?
           # Create a custom error group if it hasn't already been done.
           error_key = error_aggregator.create_raw_value_error_group_for_metadata_field(val_field, col_index + 1, sample.host_genome_name == "Human")
