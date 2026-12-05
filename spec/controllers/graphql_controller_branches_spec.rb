@@ -16,36 +16,54 @@ RSpec.describe GraphqlController, type: :request do
       end
 
       it "logs the exception to LogUtil and re-raises outside development" do
-        expect(LogUtil).to receive(:log_error).with(
-          "GraphQL execution error: schema exploded",
-          exception: an_instance_of(StandardError),
-          query: "{ __typename }",
-          variables: {},
-          operation_name: nil
-        )
+        json_logs = capture_logging(:warn) do
+          expect { post "/graphql", params: { query: "{ __typename }" } }
+            .to raise_error(StandardError, "schema exploded")
+        end
 
-        expect { post "/graphql", params: { query: "{ __typename }" } }
-          .to raise_error(StandardError, "schema exploded")
+        expect(json_logs.length).to eq(1)
+        expect(json_logs[0]).to include(level: "error",
+                                        message: "StandardError: schema exploded",
+                                        error: hash_including(:stack, kind: StandardError.name, message: "schema exploded"),
+                                        payload: {
+                                          current_user: {
+                                            email: @admin.email,
+                                            id: @admin.id,
+                                            name: @admin.name,
+                                          },
+                                          message: "GraphQL execution error: schema exploded",
+                                          query: "{ __typename }",
+                                          variables: {},
+                                        })
       end
 
       it "logs the exception to LogUtil and renders JSON in development" do
         allow(Rails.env).to receive(:development?).and_return(true)
 
-        expect(LogUtil).to receive(:log_error).with(
-          "GraphQL execution error: schema exploded",
-          exception: an_instance_of(StandardError),
-          query: "{ __typename }",
-          variables: {},
-          operation_name: nil
-        )
-
-        post "/graphql", params: { query: "{ __typename }" }
+        json_logs = capture_logging(:warn) do
+          post "/graphql", params: { query: "{ __typename }" }
+        end
 
         expect(response).to have_http_status(:internal_server_error)
         json = JSON.parse(response.body)
         expect(json["errors"].first["message"]).to eq("schema exploded")
         expect(json["errors"].first["backtrace"]).to be_an(Array)
         expect(json["data"]).to eq({})
+
+        expect(json_logs.length).to eq(1)
+        expect(json_logs[0]).to include(level: "error",
+                                        message: "StandardError: schema exploded",
+                                        error: hash_including(:stack, kind: StandardError.name, message: "schema exploded"),
+                                        payload: {
+                                          current_user: {
+                                            email: @admin.email,
+                                            id: @admin.id,
+                                            name: @admin.name,
+                                          },
+                                          message: "GraphQL execution error: schema exploded",
+                                          query: "{ __typename }",
+                                          variables: {},
+                                        })
       end
     end
 
@@ -54,21 +72,30 @@ RSpec.describe GraphqlController, type: :request do
         result = { "data" => nil, "errors" => [{ "message" => "Sample not found", "locations" => [{ "line" => 1, "column" => 2 }] }] }
         allow(IdseqSchema).to receive(:execute).and_return(result)
 
-        expect(LogUtil).to receive(:log_error).with(
-          "GraphQL error: Sample not found",
-          query: "query SampleQuery { sample(id: 123) { id } }",
-          variables: { "id" => "123" },
-          operation_name: "SampleQuery",
-          error: result["errors"].first
-        )
-
-        post "/graphql", params: {
-          query: "query SampleQuery { sample(id: 123) { id } }",
-          variables: { id: "123" },
-          operationName: "SampleQuery",
-        }
+        json_logs = capture_logging(:warn) do
+          post "/graphql", params: {
+            query: "query SampleQuery { sample(id: 123) { id } }",
+            variables: { id: "123" },
+            operationName: "SampleQuery",
+          }
+        end
 
         expect(response).to have_http_status(:ok)
+
+        expect(json_logs.length).to eq(1)
+        expect(json_logs[0]).to include(level: "warn",
+                                        message: "GraphQL error: Sample not found",
+                                        payload: {
+                                          current_user: {
+                                            email: @admin.email,
+                                            id: @admin.id,
+                                            name: @admin.name,
+                                          },
+                                          error: result["errors"].first.deep_symbolize_keys,
+                                          query: "query SampleQuery { sample(id: 123) { id } }",
+                                          variables: { id: "123" },
+                                          operation_name: "SampleQuery",
+                                        })
       end
 
       it "does not log when there are no errors" do

@@ -175,7 +175,7 @@ class BulkDownload < ApplicationRecord
       # A fingerprint would add nothing here: there is exactly one token per bulk download and
       # it is nulled on the first callback, so it is useless as a correlation key. The record
       # id is the identifier an operator can actually act on, so log that instead.
-      LogUtil.log_error("BulkDownloadPresignError: #{e.inspect}", exception: e, bulk_download_id: id)
+      LogUtil.log_error("BulkDownloadPresignError: #{e.message}", exception: e, bulk_download_id: id)
     end
     nil
   end

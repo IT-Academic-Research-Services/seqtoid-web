@@ -172,4 +172,20 @@ RSpec.configure do |_config|
     OmniAuth.config.mock_auth[:auth0] = nil
     OmniAuth.config.test_mode = false
   end
+
+  def capture_logging(level, &block)
+    log_io = StringIO.new
+    SemanticLogger.flush
+    appender = SemanticLogger.add_appender(
+      io: log_io,
+      level: level,
+      formatter: ::Logging::DEFAULT_FORMATTER,
+      filter: lambda(&Logging.method(:filter))
+    )
+    SemanticLogger.silence(level, &block)
+    SemanticLogger.flush
+    return log_io.string.strip.split("\n").map { |line| JSON.parse(line, symbolize_names: true) }
+  ensure
+    SemanticLogger.remove_appender(appender)
+  end
 end

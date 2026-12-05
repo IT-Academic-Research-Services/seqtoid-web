@@ -15,40 +15,55 @@ class GraphqlController < ApplicationController
     variables = prepare_variables(params[:variables])
     query = params[:query]
     operation_name = params[:operationName]
+
+    if current_user.blank?
+      LogUtil.log_message(
+        "GraphQL called without a user",
+        level: :warn,
+        query: query,
+        variables: variables,
+        operation_name: operation_name
+      )
+    end
+
     context = {
       current_user: current_user,
       current_power: Power.new(current_user),
     }
     result = IdseqSchema.execute(query, variables: variables, context: context, operation_name: operation_name)
-    log_graphql_errors(result, query: query, variables: variables, operation_name: operation_name)
-    render json: result
-  rescue StandardError => e
-    LogUtil.log_error(
-      "GraphQL execution error: #{e.message}",
-      exception: e,
+    log_graphql_errors(
+      result,
       query: query,
       variables: variables,
-      operation_name: operation_name
+      operation_name: operation_name,
+      current_user: current_user&.slice(:id, :email, :name)
+    )
+    render json: result
+  rescue StandardError => e
+    LogUtil.log_exception(
+      e,
+      message: "GraphQL execution error: #{e.message}",
+      query: query,
+      variables: variables,
+      operation_name: operation_name,
+      current_user: current_user&.slice(:id, :email, :name)
     )
     raise e unless Rails.env.development?
 
-    handle_error_in_development(e)
+    render json: { errors: [{ message: e.message, backtrace: e.backtrace }], data: {} }, status: :internal_server_error
   end
 
   private
 
-  def log_graphql_errors(result, query:, variables:, operation_name:)
-    errors = result["errors"] || (result.respond_to?(:to_h) && result.to_h["errors"])
-    return if errors.blank?
-
-    errors.each do |error|
+  def log_graphql_errors(result, **kwargs)
+    result = result.to_h if result.respond_to?(:to_h)
+    (result["errors"] || []).each do |error|
       message = error.is_a?(Hash) ? (error["message"] || error[:message]) : error.to_s
-      LogUtil.log_error(
+      LogUtil.log_message(
         "GraphQL error: #{message}",
-        query: query,
-        variables: variables,
-        operation_name: operation_name,
-        error: error
+        level: :warn,
+        error: error,
+        **kwargs
       )
     end
   end
@@ -71,12 +86,5 @@ class GraphqlController < ApplicationController
     else
       raise ArgumentError, "Unexpected parameter: #{variables_param}"
     end
-  end
-
-  def handle_error_in_development(e)
-    logger.error e.message
-    logger.error e.backtrace.join("\n")
-
-    render json: { errors: [{ message: e.message, backtrace: e.backtrace }], data: {} }, status: :internal_server_error
   end
 end

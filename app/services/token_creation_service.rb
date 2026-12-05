@@ -31,8 +31,15 @@ class TokenCreationService
     stdout, stderr, status = Open3.capture3(*cmd)
 
     unless status.success?
-      LogUtil.log_error(IdentityController::TokenCreationError.new(stderr))
-      raise IdentityController::TokenCreationError
+      ex = IdentityController::TokenCreationError.new("generate_token: #{IdentityController::TOKEN_AUTH_SERVICE} --create_token failed for user_id [#{user_id}]")
+      LogUtil.log_exception(
+        ex,
+        user_id: user_id,
+        command_status: status.inspect,
+        command_stdout: stdout.slice(0, 4096).presence,
+        command_stderr: stderr.slice(0, 4096).presence
+      )
+      raise ex
     end
 
     JSON.parse(stdout)
