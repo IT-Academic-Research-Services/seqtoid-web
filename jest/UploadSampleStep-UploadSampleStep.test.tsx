@@ -17,6 +17,14 @@
 // on what it computes. Aioli (biowasm) and the three ~/api calls are mocked, so
 // nothing here loads a wasm module or hits the network.
 
+// The weekly upload allowance notice loads GET /samples/upload_allowance; keep it off the network.
+// No allowance => the notice shows nothing and blocks nothing.
+const mockGetUploadAllowance = jest.fn();
+jest.mock("~/api/upload", () => ({
+  ...jest.requireActual("~/api/upload"),
+  getUploadAllowance: (...args: unknown[]) => mockGetUploadAllowance(...args),
+}));
+
 jest.mock("@biowasm/aioli", () => ({
   __esModule: true,
   default: class {
@@ -335,6 +343,7 @@ beforeEach(() => {
   );
   // No parseable NCBI GenBank header by default.
   mockGetReadNames.mockResolvedValue(null);
+  mockGetUploadAllowance.mockRejectedValue(new Error("not in tests"));
 });
 
 describe("UploadSampleStep project selection", () => {
@@ -672,6 +681,34 @@ describe("UploadSampleStep workflow and technology gating", () => {
 });
 
 describe("UploadSampleStep continue gating", () => {
+  it("holds back samples over the weekly upload limit on this step, not just at review", async () => {
+    mockGetUploadAllowance.mockResolvedValue({
+      week_start: "2026-12-06",
+      resets_at: "2026-12-13T00:00:00-08:00",
+      unlimited: false,
+      limits: { web: 200, cli: 1000, s3: null, basespace: null, total: 1200 },
+      used: { web: 199, cli: 0, s3: 0, basespace: 0, total: 199 },
+      remaining: { web: 1, cli: 1000, s3: 1000, basespace: 1000 },
+    });
+    await renderStep();
+    await selectProject();
+    await chooseWorkflow(
+      UPLOAD_WORKFLOWS.MNGS.value,
+      SEQUENCING_TECHNOLOGY_OPTIONS.ILLUMINA,
+    );
+    await addLocalSamples([localSample("a"), localSample("b")]);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(
+      "You have uploaded 199 of your 200 samples this week with the web uploader",
+    );
+    expect(alert.textContent).toContain("This upload has 2 samples");
+    expect(tooltipText()).toBe(
+      "This upload is over your weekly upload limit. See the note next to this button.",
+    );
+    expect(continueButton().disabled).toBe(true);
+  });
+
   it("asks for a project first", async () => {
     await renderStep();
 

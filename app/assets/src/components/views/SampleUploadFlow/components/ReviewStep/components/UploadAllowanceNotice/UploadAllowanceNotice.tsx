@@ -21,6 +21,54 @@ const allowanceLabel = (channel: string, allowance: UploadAllowance) => {
   return "with the SeqtoID CLI, S3 import and BaseSpace import combined";
 };
 
+const plural = (n: number) => (n === 1 ? "sample" : "samples");
+
+// The CLI's instructions page, also linked from the upload page header.
+const CLI_INSTRUCTIONS_LINK = "/cli_user_instructions";
+
+// The channels whose uploads count against the same allowance as channel's (mirrors
+// WeeklySampleUploadLimit#bucket_for on the server).
+const sharedChannels = (channel: string, allowance: UploadAllowance) => {
+  const bucket =
+    (channel === "s3" || channel === "basespace") &&
+    allowance.limits[channel] == null
+      ? "cli"
+      : channel;
+  return {
+    bucket,
+    channels: ["cli", "web", "s3", "basespace"].filter(
+      c =>
+        c === bucket ||
+        (bucket === "cli" &&
+          (c === "s3" || c === "basespace") &&
+          allowance.limits[c] == null),
+    ),
+  };
+};
+
+// How much of the allowance that binds channel is used, and its size: the channel's own (or shared)
+// weekly limit, or the all-methods total when that leaves less room.
+export const allowanceUsage = (
+  channel: string,
+  allowance: UploadAllowance,
+): { used: number; limit: number; total: boolean } => {
+  const { bucket, channels } = sharedChannels(channel, allowance);
+  const bucketLimit = allowance.limits[bucket];
+  const bucketUsed = channels.reduce(
+    (sum, c) => sum + (allowance.used[c] ?? 0),
+    0,
+  );
+  const totalLimit = allowance.limits.total;
+  const totalUsed = allowance.used.total ?? 0;
+  if (
+    totalLimit != null &&
+    (bucketLimit == null || totalLimit - totalUsed < bucketLimit - bucketUsed)
+  ) {
+    return { used: totalUsed, limit: totalLimit, total: true };
+  }
+  return { used: bucketUsed, limit: bucketLimit ?? 0, total: false };
+};
+
 // "on Sunday, November 1 at 12:00 AM Pacific" -- the week resets at midnight Pacific.
 export const formatAllowanceReset = (resetsAt: string) => {
   const date = new Date(resetsAt);
@@ -86,16 +134,38 @@ export const UploadAllowanceNotice = ({
   if (!limited || !allowance) return null;
 
   const left = remaining as number;
-  const label = allowanceLabel(channel, allowance);
   const resets = formatAllowanceReset(allowance.resets_at);
-  const plural = (n: number) => (n === 1 ? "sample" : "samples");
+  const { used, limit, total } = allowanceUsage(channel, allowance);
+  const label = total
+    ? "across all upload methods"
+    : allowanceLabel(channel, allowance);
+  // The web uploader and the CLI have separate allowances, so point web users who are short at the
+  // CLI when it has room for the whole upload.
+  const cliLeft = allowance.remaining?.cli;
+  const suggestCli =
+    channel === "web" && cliLeft != null && cliLeft >= sampleCount;
+
+  const usedSoFar = `You have uploaded ${used} of your ${limit} ${plural(
+    limit,
+  )} this week ${label}`;
 
   if (exceeded) {
     return (
       <div className={cs.allowanceExceeded} role="alert">
-        This upload has {sampleCount} {plural(sampleCount)}, but you can upload
-        only {left} more {plural(left)} this week {label}. Remove some samples,
-        or upload the rest after the limit resets {resets}.{" "}
+        {usedSoFar}, so you can upload {left} more before the limit resets{" "}
+        {resets}. This upload has {sampleCount} {plural(sampleCount)}: remove
+        some, or upload the rest after the reset.
+        {suggestCli && (
+          <>
+            {" "}
+            The SeqtoID CLI has its own weekly allowance ({cliLeft} left), so
+            you can upload all {sampleCount} with it now.{" "}
+            <ExternalLink href={CLI_INSTRUCTIONS_LINK}>
+              View CLI instructions
+            </ExternalLink>
+            .
+          </>
+        )}{" "}
         <ExternalLink href={CONTACT_US_LINK}>Contact us</ExternalLink> if you
         need a higher limit.
       </div>
@@ -104,8 +174,7 @@ export const UploadAllowanceNotice = ({
 
   return (
     <div className={cs.allowance}>
-      You can upload {left} more {plural(left)} this week {label}. The limit
-      resets {resets}.
+      {usedSoFar}, so you can upload {left} more. The limit resets {resets}.
     </div>
   );
 };
