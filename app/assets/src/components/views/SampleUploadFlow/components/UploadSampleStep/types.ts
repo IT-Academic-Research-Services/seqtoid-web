@@ -57,6 +57,7 @@ export interface UploadSampleStepState {
   usedClearLabs: boolean;
   files: $TSFixMe[];
   validatingSamples: boolean;
+  uploadAllowanceExceeded: boolean;
 }
 
 export type SelectedSampleIdsKeyType =

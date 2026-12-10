@@ -61,7 +61,7 @@ describe("UploadAllowanceNotice", () => {
 
     expect(
       await screen.findByText(
-        "You can upload 50 more samples this week with the web uploader. The limit resets on Sunday, November 1 at 12:00 AM Pacific.",
+        "You have uploaded 150 of your 200 samples this week with the web uploader, so you can upload 50 more. The limit resets on Sunday, November 1 at 12:00 AM Pacific.",
       ),
     ).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -74,9 +74,10 @@ describe("UploadAllowanceNotice", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe(
-      "This upload has 51 samples, but you can upload only 50 more samples this week with the web uploader. " +
-        "Remove some samples, or upload the rest after the limit resets on Sunday, November 1 at 12:00 AM Pacific. " +
-        "Contact us if you need a higher limit.",
+      "You have uploaded 150 of your 200 samples this week with the web uploader, so you can upload 50 more " +
+        "before the limit resets on Sunday, November 1 at 12:00 AM Pacific. This upload has 51 samples: remove some, " +
+        "or upload the rest after the reset. The SeqtoID CLI has its own weekly allowance (1000 left), so you can " +
+        "upload all 51 with it now. View CLI instructions. Contact us if you need a higher limit.",
     );
     await waitFor(() =>
       expect(onExceededChange).toHaveBeenLastCalledWith(true),
@@ -85,13 +86,17 @@ describe("UploadAllowanceNotice", () => {
 
   it("describes the shared CLI / S3 / BaseSpace allowance for an S3 import", async () => {
     mockGetUploadAllowance.mockResolvedValue(
-      allowance({ remaining: { web: 50, cli: 1, s3: 1, basespace: 1 } }),
+      allowance({
+        used: { web: 0, cli: 990, s3: 9, basespace: 0, total: 999 },
+        remaining: { web: 200, cli: 1, s3: 1, basespace: 1 },
+      }),
     );
     renderNotice("remote", 1);
 
+    // CLI and S3 uploads both count toward the shared 1000.
     expect(
       await screen.findByText(
-        /You can upload 1 more sample this week with the SeqtoID CLI, S3 import and BaseSpace import combined\./,
+        /You have uploaded 999 of your 1000 samples this week with the SeqtoID CLI, S3 import and BaseSpace import combined, so you can upload 1 more\./,
       ),
     ).toBeTruthy();
   });
@@ -107,7 +112,42 @@ describe("UploadAllowanceNotice", () => {
 
     expect(
       await screen.findByText(
-        /300 more samples this week by BaseSpace import\./,
+        /0 of your 300 samples this week by BaseSpace import, so you can upload 300 more\./,
+      ),
+    ).toBeTruthy();
+  });
+
+  it("points to the CLI only when it has room for the whole upload", async () => {
+    mockGetUploadAllowance.mockResolvedValue(
+      allowance({ remaining: { web: 50, cli: 40, s3: 40, basespace: 40 } }),
+    );
+    renderNotice("local", 51);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).not.toContain("SeqtoID CLI");
+    expect(alert.textContent).toContain("Contact us");
+  });
+
+  it("links the CLI instructions when it suggests the CLI", async () => {
+    mockGetUploadAllowance.mockResolvedValue(allowance());
+    renderNotice("local", 51);
+
+    const link = await screen.findByText("View CLI instructions");
+    expect(link.getAttribute("href")).toBe("/cli_user_instructions");
+  });
+
+  it("describes the total when it, not the method's own limit, leaves less room", async () => {
+    mockGetUploadAllowance.mockResolvedValue(
+      allowance({
+        used: { web: 100, cli: 1080, s3: 0, basespace: 0, total: 1180 },
+        remaining: { web: 20, cli: 20, s3: 20, basespace: 20 },
+      }),
+    );
+    renderNotice("local", 10);
+
+    expect(
+      await screen.findByText(
+        /You have uploaded 1180 of your 1200 samples this week across all upload methods, so you can upload 20 more\./,
       ),
     ).toBeTruthy();
   });
