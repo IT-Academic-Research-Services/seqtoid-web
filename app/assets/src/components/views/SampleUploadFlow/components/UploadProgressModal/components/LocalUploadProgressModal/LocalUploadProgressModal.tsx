@@ -295,6 +295,7 @@ export const LocalUploadProgressModal = ({
         erroredSampleNames: string[],
       ) => {
         logError({
+          level: "error",
           message: "UploadProgressModal: onCreateSamplesError",
           details: { errors, erroredSampleNames },
         });
@@ -659,6 +660,7 @@ export const LocalUploadProgressModal = ({
     updateSampleUploadStatus(sample.name, ERROR_STATUS);
 
     logError({
+      level: "error",
       message,
       exception: error,
       details: {

@@ -117,6 +117,7 @@ export const RemoteUploadProgressModal = ({
         );
       } catch (e) {
         logError({
+          level: "error",
           exception: e,
           message:
             "UploadProgressModal: Upload error to s3 occurred for additional input file of remote sample",
@@ -164,6 +165,7 @@ export const RemoteUploadProgressModal = ({
       samplesToFlag = map(pick(BASESPACE_SAMPLE_FIELDS), samples);
     } else {
       logError({
+        level: "error",
         message: `Invalid upload type '${uploadType}' for remote upload modal`,
       });
     }
@@ -221,6 +223,7 @@ export const RemoteUploadProgressModal = ({
       }
     } catch (error) {
       logError({
+        level: "error",
         exception: error,
         message: `UploadProgressModal: ${bulkUploadFnName} error`,
       });
