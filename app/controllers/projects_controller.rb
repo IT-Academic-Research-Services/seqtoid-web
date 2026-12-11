@@ -280,11 +280,11 @@ class ProjectsController < ApplicationController
     latest_major_versions = WorkflowRun.latest_major_workflow_versions.except(WorkflowRun::WORKFLOW[:main], WorkflowRun::WORKFLOW[:benchmark]).merge({ AlignmentConfig::NCBI_INDEX => AlignmentConfig.default_name })
     render json: {
       projectPipelineVersions: {
-        WorkflowRun::WORKFLOW[:amr] => VersionRetrievalService.call(@project.id, WorkflowRun::WORKFLOW[:amr]),
-        WorkflowRun::WORKFLOW[:consensus_genome] => VersionRetrievalService.call(@project.id, WorkflowRun::WORKFLOW[:consensus_genome]),
-        WorkflowRun::WORKFLOW[:long_read_mngs] => VersionRetrievalService.call(@project.id, WorkflowRun::WORKFLOW[:long_read_mngs]),
-        WorkflowRun::WORKFLOW[:short_read_mngs] => VersionRetrievalService.call(@project.id, WorkflowRun::WORKFLOW[:short_read_mngs]),
-        AlignmentConfig::NCBI_INDEX => VersionRetrievalService.call(@project.id, AlignmentConfig::NCBI_INDEX),
+        WorkflowRun::WORKFLOW[:amr] => resolve_project_pipeline_version(WorkflowRun::WORKFLOW[:amr]),
+        WorkflowRun::WORKFLOW[:consensus_genome] => resolve_project_pipeline_version(WorkflowRun::WORKFLOW[:consensus_genome]),
+        WorkflowRun::WORKFLOW[:long_read_mngs] => resolve_project_pipeline_version(WorkflowRun::WORKFLOW[:long_read_mngs]),
+        WorkflowRun::WORKFLOW[:short_read_mngs] => resolve_project_pipeline_version(WorkflowRun::WORKFLOW[:short_read_mngs]),
+        AlignmentConfig::NCBI_INDEX => resolve_project_pipeline_version(AlignmentConfig::NCBI_INDEX),
       },
       latestMajorPipelineVersions: latest_major_versions,
     }
@@ -523,6 +523,25 @@ class ProjectsController < ApplicationController
       sharing_user_id: current_user.id,
       shared_project_id: @project.id,
     }
+  end
+
+  # Resolve one workflow's version for the upload page, isolated from the others.
+  #
+  # VersionRetrievalService raises when a project's pin cannot resolve to a runnable catalog entry:
+  # projects imported from CZ ID can carry pins our catalog will never hold (amr "0", from the
+  # pre-1.0 AMR era), and a pin can also land on a locked, deprecated or non-runnable version. Calling
+  # the service bare for all five workflows turned any one of those into a 500 for the whole endpoint,
+  # so the upload page showed no version for ANY workflow. Return nil for just the unresolvable one.
+  #
+  # Only the service's own version errors are caught: they are plain RuntimeErrors (string raises) or
+  # the typed locked error. Database and other failures still raise.
+  def resolve_project_pipeline_version(workflow)
+    VersionRetrievalService.call(@project.id, workflow)
+  rescue ErrorHelper::VersionControlErrors::WorkflowVersionLockedError, RuntimeError => e
+    Rails.logger.warn(
+      "project_pipeline_versions: no runnable #{workflow} version for project #{@project.id}: #{e.message}"
+    )
+    nil
   end
 
   def set_project
