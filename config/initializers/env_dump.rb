@@ -10,3 +10,4 @@ ENV.each do |key, value|
 end
 
 Rails.logger.info("[BOOT] Rails.env: #{Rails.env&.to_s}", module: "boot")
+Rails.logger.info("[BOOT] Rails.cache: #{Rails.cache.class.name}")
