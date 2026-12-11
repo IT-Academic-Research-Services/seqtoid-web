@@ -338,6 +338,57 @@ RSpec.describe "Sample request", type: :request do
           expect(JSON.parse(response.body)["errors"].first).to include("through the web uploader")
         end
 
+        it "does not count a retry of an in-progress upload again" do
+          set_limit(AppConfig::UPLOAD_WEEKLY_SAMPLE_LIMIT_WEB, "10")
+          upload = -> { post "/samples/bulk_upload_with_metadata", params: { samples: [@sample_params], metadata: @metadata_params, client: @client_params, format: :json } }
+
+          upload.call
+          first_id = JSON.parse(response.body)["sample_ids"].first
+          expect(Sample.find(first_id).status).to eq(Sample::STATUS_CREATED)
+
+          # The files never finished, so the user retries the same upload: it re-attaches to the same sample.
+          expect { 3.times { upload.call } }.not_to change(Sample, :count)
+          expect(JSON.parse(response.body)["sample_ids"]).to eq([first_id])
+          expect(used_this_week(@joe, "web")).to eq(1)
+        end
+
+        it "lets a retry of an in-progress upload through when the limit is used up" do
+          set_limit(AppConfig::UPLOAD_WEEKLY_SAMPLE_LIMIT_WEB, "1")
+          upload = -> { post "/samples/bulk_upload_with_metadata", params: { samples: [@sample_params], metadata: @metadata_params, client: @client_params, format: :json } }
+
+          upload.call
+          first_id = JSON.parse(response.body)["sample_ids"].first
+          upload.call
+
+          json_response = JSON.parse(response.body)
+          expect(json_response["errors"]).to be_empty
+          expect(json_response["sample_ids"]).to eq([first_id])
+          expect(used_this_week(@joe, "web")).to eq(1)
+        end
+
+        it "counts only the new samples in an upload that also retries in-progress ones" do
+          set_limit(AppConfig::UPLOAD_WEEKLY_SAMPLE_LIMIT_WEB, "10")
+          post "/samples/bulk_upload_with_metadata", params: { samples: [@sample_params], metadata: @metadata_params, client: @client_params, format: :json }
+          expect(used_this_week(@joe, "web")).to eq(1)
+
+          new_sample = @sample_params.merge(name: "#{@sample_params[:name]}_second")
+          metadata = @metadata_params.merge(new_sample[:name] => @metadata_params[@sample_params[:name]])
+          post "/samples/bulk_upload_with_metadata", params: { samples: [@sample_params, new_sample], metadata: metadata, client: @client_params, format: :json }
+
+          expect(JSON.parse(response.body)["sample_ids"].size).to eq(2)
+          expect(used_this_week(@joe, "web")).to eq(2)
+        end
+
+        it "counts a re-upload again once the earlier sample has started processing" do
+          set_limit(AppConfig::UPLOAD_WEEKLY_SAMPLE_LIMIT_WEB, "10")
+          post "/samples/bulk_upload_with_metadata", params: { samples: [@sample_params], metadata: @metadata_params, client: @client_params, format: :json }
+          Sample.find(JSON.parse(response.body)["sample_ids"].first).update!(status: Sample::STATUS_CHECKED, name: "renamed")
+
+          post "/samples/bulk_upload_with_metadata", params: { samples: [@sample_params], metadata: @metadata_params, client: @client_params, format: :json }
+
+          expect(used_this_week(@joe, "web")).to eq(2)
+        end
+
         it "reports what is left this week on /samples/upload_allowance" do
           set_limit(AppConfig::UPLOAD_WEEKLY_SAMPLE_LIMIT_WEB, "200")
           set_limit(AppConfig::UPLOAD_WEEKLY_SAMPLE_LIMIT_CLI, "1000")

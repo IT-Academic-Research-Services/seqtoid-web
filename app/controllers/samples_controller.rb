@@ -765,10 +765,14 @@ class SamplesController < ApplicationController
     # token vs browser session) and the samples' file sources -- not from the client-supplied `client` param.
     # The whole upload is rejected if it would cross a limit; otherwise it is counted now and whatever is not
     # created is given back below. If the upload raises before that, the reservation stands (fail-closed).
+    # A retry of the user's own in-progress upload re-attaches to the samples it already created (and counted),
+    # so those are not counted again.
+    resumed_sample_ids = resumed_upload_sample_ids(samples_to_upload, current_user)
+    new_samples_to_upload = samples_to_upload.reject.with_index { |_, index| resumed_sample_ids.key?(index) }
     upload_reservation = WeeklySampleUploadLimit.reserve(
       user: current_user,
       counts: WeeklySampleUploadLimit.counts_for(
-        samples_to_upload.map { |sample| Array(sample[:input_files_attributes]).map { |file| file[:source_type] } },
+        new_samples_to_upload.map { |sample| Array(sample[:input_files_attributes]).map { |file| file[:source_type] } },
         cli: @auth0_cli_auth.present?
       )
     )
@@ -844,9 +848,11 @@ class SamplesController < ApplicationController
     end
     samples -= removed_samples
 
+    resumed_ids = resumed_sample_ids.values.to_set
+    created_samples = samples.reject { |sample| resumed_ids.include?(sample.id) }
     WeeklySampleUploadLimit.release(
       upload_reservation,
-      WeeklySampleUploadLimit.counts_for(samples.map { |sample| sample.input_files.map(&:source_type) }, cli: @auth0_cli_auth.present?)
+      WeeklySampleUploadLimit.counts_for(created_samples.map { |sample| sample.input_files.map(&:source_type) }, cli: @auth0_cli_auth.present?)
     )
 
     warn_if_large_bulk_upload(samples)
