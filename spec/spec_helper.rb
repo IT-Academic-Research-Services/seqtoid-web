@@ -182,6 +182,7 @@ RSpec.configure do |_config|
       formatter: ::Logging::DEFAULT_FORMATTER,
       filter: lambda(&Logging.method(:filter))
     )
+    appender.name = "test"
     SemanticLogger.silence(level, &block)
     SemanticLogger.flush
     return log_io.string.strip.split("\n").map { |line| JSON.parse(line, symbolize_names: true) }
