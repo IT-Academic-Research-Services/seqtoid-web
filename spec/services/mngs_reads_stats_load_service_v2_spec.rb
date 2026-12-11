@@ -94,7 +94,10 @@ RSpec.describe MngsReadsStatsLoadService do
                            pipeline_version: "8.0")
     # Avoid the assembly-refined-count S3 read in fetch_unmapped_illumina_reads.
     allow_any_instance_of(PipelineRun).to receive(:supports_assembly?).and_return(false)
-    @response = MngsReadsStatsLoadService.call(@pipeline_run)
+    json_logs = capture_logging(:warn) do
+      @response = MngsReadsStatsLoadService.call(@pipeline_run)
+    end
+    expect(json_logs).to be_empty
   end
 
   it "loads total_reads and truncated from the new-stage counts" do

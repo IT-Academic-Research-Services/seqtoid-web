@@ -1742,7 +1742,7 @@ class SamplesController < ApplicationController
     coverage_viz_summary_s3_path = pr.coverage_viz_summary_s3_path
 
     if coverage_viz_summary_s3_path
-      @coverage_viz_summary = S3Util.get_s3_file(coverage_viz_summary_s3_path)
+      @coverage_viz_summary = S3Util.get_s3_file(coverage_viz_summary_s3_path, level: :warn)
       render json: @coverage_viz_summary
     else
       render json: {

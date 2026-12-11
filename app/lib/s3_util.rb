@@ -43,6 +43,24 @@ module S3Util
     begin
       resp = AwsClient[:s3].get_object(bucket: bucket, key: key)
       return resp.body.read
+    rescue Aws::S3::Errors::NoSuchKey => e
+      # Send a message to the Rails logger or LogUtil based on the provided level; error or fatal levels use LogUtil.
+      # This is done to prevent spamming Sentry (via LogUtil) when the S3 file is not always expected to exist.
+      if level == :error || level == :fatal
+        LogUtil.log_exception(
+          e,
+          message: "get_s3_file: Not found [#{s3_path}]",
+          level: level,
+          s3_path: s3_path
+        )
+      else
+        Rails.logger.send(
+          level,
+          "get_s3_file: Not found [#{s3_path}]",
+          { s3_path: s3_path },
+          e
+        )
+      end
     rescue StandardError => e
       LogUtil.log_exception(
         e,
@@ -50,8 +68,8 @@ module S3Util
         level: level,
         s3_path: s3_path
       )
-      return nil
     end
+    return nil
   end
 
   def self.get_s3_range(s3_path, first_byte, last_byte)

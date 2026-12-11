@@ -207,7 +207,7 @@ RSpec.describe S3Util do
       @mock_aws_clients[:s3].stub_responses(:get_object, "NoSuchKey")
       expect(LogUtil).to receive(:log_exception).with(
         an_instance_of(Aws::S3::Errors::NoSuchKey),
-        message: "get_s3_file: Error retrieving S3 file [#{s3_path}]",
+        message: "get_s3_file: Not found [#{s3_path}]",
         level: :error,
         s3_path: s3_path
       )
@@ -219,16 +219,23 @@ RSpec.describe S3Util do
 
     it "logs exception at specified level when level option is provided" do
       @mock_aws_clients[:s3].stub_responses(:get_object, "NoSuchKey")
-      expect(LogUtil).to receive(:log_exception).with(
-        an_instance_of(Aws::S3::Errors::NoSuchKey),
-        message: "get_s3_file: Error retrieving S3 file [#{s3_path}]",
-        level: :warn,
-        s3_path: s3_path
-      )
+      expect(LogUtil).not_to receive(:log_exception)
       expect(LogUtil).not_to receive(:log_error)
       expect(LogUtil).not_to receive(:log_message)
 
-      expect(S3Util.get_s3_file(s3_path, level: :warn)).to be_nil
+      json_logs = capture_logging(:info) do
+        expect(S3Util.get_s3_file(s3_path, level: :info)).to be_nil
+      end
+
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(environment: "test",
+                                      error: hash_including(:message, :stack, kind: Aws::S3::Errors::NoSuchKey.name),
+                                      level: "info",
+                                      message: a_string_starting_with("#{Aws::S3::Errors::NoSuchKey.name}: "),
+                                      payload: {
+                                        message: "get_s3_file: Not found [#{s3_path}]",
+                                        s3_path: s3_path,
+                                      })
     end
   end
 end
