@@ -83,6 +83,17 @@ module Logging
 
       super(fallback_log, logger)
     end
+
+    # Identical to super.file_name_and_line, except we set short_name to true
+    # def file_name_and_line
+    #   file, line = log.file_name_and_line(short_name: true)
+    #   return unless file
+    #
+    #   hash[:file] = file
+    #   hash[:line] = line.to_i
+    #   label = log.call_site&.label
+    #   hash[:method] = label if label
+    # end
   end
 
   private_constant :Formatter
@@ -111,21 +122,26 @@ module Logging
     FILTERS.all? { |filter| filter.call(log) } && filters.all? { |filter| filter.call(log) }
   end
 
+  def self.make_appender(io, level, formatter: DEFAULT_FORMATTER, name: nil)
+    appender = SemanticLogger::Appender::IO.new(
+      io,
+      level: level, # TODO: Set appender level, or use default: SemanticLogger.default_level?
+      formatter: formatter,
+      filter: lambda(&Logging.method(:filter)),
+      application: Rails.application.name
+    )
+    appender.name = name if name.present?
+    appender
+  end
+
   # Used for logging before Rails.Logger is initialized.
   # IE: Can be used before init_logging() is called, and thus before Application is created in application.rb.
   def self.filter_and_format(message, level: :info, name: nil, **kwargs)
     message = message&.strip
     if message.present?
       string_io = StringIO.new
-      appender = SemanticLogger::Appender::IO.new(
-        string_io,
-        level: level, # TODO: Set appender level, or use default: SemanticLogger.default_level?
-        formatter: Logging::DEFAULT_FORMATTER,
-        filter: lambda(&Logging.method(:filter)),
-        application: Rails.application.name
-      )
-      appender.name = name if name
 
+      appender = make_appender(string_io, level, name: name)
       appender.send(level, message, **kwargs)
 
       string_io.string.strip.presence
@@ -148,19 +164,20 @@ module Logging
 
   # Configure JSON logging.
   def self.init_logging(config, formatter: DEFAULT_FORMATTER)
-    SemanticLogger.on_log lambda(&Logging.method(:transform))
+    config.semantic_logger.on_log lambda(&Logging.method(:transform))
 
     # config.rails_semantic_logger.started = false
     # config.rails_semantic_logger.processing = false
     # config.rails_semantic_logger.rendered = false
 
+    # Add calling context at this level and above, which includes file, line and method
+    config.semantic_logger.call_site_level = :debug
+    # Automatically skip frames in log_util and logging, as we really want the calling location from the caller
+    config.semantic_logger.call_site_skip_paths = %w[app/lib/log_util.rb lib/logging.rb]
+
     config.rails_semantic_logger.appenders do |appenders|
-      appenders.add(
-        io: $stdout,
-        level: config.log_level,
-        formatter: formatter,
-        filter: lambda(&Logging.method(:filter))
-      )
+      appender = make_appender($stdout, config.log_level, formatter: formatter, name: "Root")
+      appenders.add(appender: appender)
     end
   end
 
