@@ -28,9 +28,33 @@ Rails.application.configure do
   # Enable server timing
   config.server_timing = true
 
+  # Redis-backed Rails.cache for the DEPLOYED dev env: opt-in with RAILS_CACHE_REDIS=true (set via
+  # extraEnv in the dev values). Off by default, so the image build's assets:precompile boot (no
+  # REDISCLOUD_URL), local runs and preview sandboxes keep :null_store unless they ask for it.
+  # Without this, Rails.cache is a no-op and e.g. report_v2.json is rebuilt on every view and the
+  # post-pipeline report precache is thrown away.
+  # It shares the Resque Redis. That is safe because every cache write carries a TTL (expires_in) and
+  # the ElastiCache maxmemory-policy is volatile-lru: under memory pressure only TTL'd keys (cache)
+  # are evicted, never Resque's TTL-less queue keys. Keys are namespaced "cache:" to tell them apart.
+  # Redis errors are rescued by RedisCacheStore (logged, treated as a miss), so a Redis blip degrades
+  # to uncached, not to 500s.
+  redis_cache = ENV['RAILS_CACHE_REDIS'] == 'true' && ENV['REDISCLOUD_URL'].present?
+
   # Enable/disable caching. By default caching is disabled.
-  # Run rails dev:cache to toggle caching.
-  if Rails.root.join("tmp/caching-dev.txt").exist?
+  # Run rails dev:cache to toggle caching locally.
+  if redis_cache
+    config.action_controller.perform_caching = true
+    # pool: false -- connection_pool 3.x is keyword-only and ActiveSupport 7.2 passes pool options
+    # positionally, so a pooled RedisCacheStore raises at boot (see config/initializers/signup_rate_limit.rb).
+    # The redis 4.x client is thread-safe; one client per process is fine for cache reads/writes.
+    config.cache_store = :redis_cache_store,
+                         {
+                           url: "#{ENV['REDISCLOUD_URL']}/0",
+                           namespace: "cache",
+                           expires_in: 30.days,
+                           pool: false,
+                         }
+  elsif Rails.root.join("tmp/caching-dev.txt").exist?
     config.action_controller.perform_caching = true
     config.action_controller.enable_fragment_cache_logging = true
 
@@ -39,6 +63,8 @@ Rails.application.configure do
                            url: "#{ENV['REDISCLOUD_URL'] || 'redis://redis:6379'}/0/cache",
                            # Needed for redis to evict keys in volatile-lru mode
                            expires_in: 30.days,
+                           # pool: false -- same connection_pool 3.x boot break as above.
+                           pool: false,
                          }
     config.session_store = :cookie_store, {
       key: '_czid_session',
