@@ -85,6 +85,32 @@ RSpec.describe RcGateTickService, type: :service do
     expect(Project.find_by(name: "RC Benchmarks")).to be_nil
   end
 
+  context "when keyed by the served image (RC_GATE_KEY_BY=image, env-staging)" do
+    let(:image_env) { env.except("DEV_PIN_KIND", "DEV_PIN_RC").merge("RC_GATE_KEY_BY" => "image") }
+
+    it "gates the served build under its image tag, with no RC pin" do
+      expect(tick(environment: image_env)).to eq("running")
+      written = JSON.parse(s3.objects.fetch("bench-bucket/rc-gates/sha-abc12345/result.json"))
+      expect(written).to include("rc" => "sha-abc12345", "image_tag" => "sha-abc12345")
+      expect(Sample.find_by(name: "rc-gate sha-abc12345 idseq_bench_5")).to be_present
+    end
+
+    it "ignores a leftover dev pin" do
+      tick(environment: image_env.merge("DEV_PIN_KIND" => "rc", "DEV_PIN_RC" => "rc-2026.11.10"))
+      expect(s3.objects.keys).to eq(["bench-bucket/rc-gates/sha-abc12345/result.json"])
+    end
+
+    it "is a no-op without an image tag" do
+      expect(tick(environment: image_env.except("RC_GATE_IMAGE_TAG"))).to eq(:not_pinned)
+      expect(s3.puts).to eq(0)
+    end
+  end
+
+  it "rejects an unknown RC_GATE_KEY_BY" do
+    expect { tick(environment: env.merge("RC_GATE_KEY_BY" => "lease")) }.to raise_error(ArgumentError, /RC_GATE_KEY_BY/)
+    expect(s3.puts).to eq(0)
+  end
+
   it "is a no-op once the result is terminal" do
     s3.objects[result_key] = { "state" => "succeeded" }.to_json
     expect(tick).to eq(:already_terminal)

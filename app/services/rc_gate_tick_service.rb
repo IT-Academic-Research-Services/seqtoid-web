@@ -1,9 +1,13 @@
-# One tick of the release-candidate (RC) AUPR gate. Run on a schedule (CronJob -> rake rc_gate:tick)
-# on dev while dev is pinned to an RC build. Each tick is stateless: everything it needs is either in
+# One tick of the release-candidate (RC) AUPR gate. Run on a schedule (CronJob -> rake rc_gate:tick).
+# RC_GATE_KEY_BY picks what one gate run belongs to:
+#   pin    (default) the RC dev is pinned to (DEV_PIN_KIND rc + DEV_PIN_RC). Legacy: RCs no longer pin dev.
+#   image  the build this environment serves (RC_GATE_IMAGE_TAG, e.g. sha-468d9b64). Used on env-staging,
+#          where an RC is vetted after it ships: every build staging runs is gated once, and the battery
+#          reads <prefix>/<image tag>/result.json for the RC's tag. Each tick is stateless: everything it needs is either in
 # the RC's result.json on S3 or in the DB, so a pod restart or spot-node loss between ticks is harmless.
 #
 # Flow (each tick advances at most one step, then records state):
-#   not pinned to an RC              -> no-op
+#   nothing to gate (no RC pin)      -> no-op
 #   result.json already terminal     -> no-op
 #   ensure project "RC Benchmarks" (owned by RC_GATE_OWNER_EMAIL, short-read-mngs pinned to
 #   RC_GATE_SRM_VERSION) and the gate sample (created through the normal S3 upload path, which
@@ -51,11 +55,10 @@ class RcGateTickService
 
   # Returns the state written (or :not_pinned / :already_terminal).
   def call
-    return :not_pinned unless @env["DEV_PIN_KIND"] == "rc" && @env["DEV_PIN_RC"].present?
-
-    # Written verbatim: CI treats a result whose rc differs from DEV_PIN_RC as stale.
-    @rc = @env["DEV_PIN_RC"]
-    raise ArgumentError, "DEV_PIN_RC '#{@rc}' is not a valid RC id" unless @rc.match?(RC_ID_FORMAT)
+    # Written verbatim as "rc": CI treats a result whose rc differs from the key it expects as stale.
+    @rc = gate_key
+    return :not_pinned if @rc.nil?
+    raise ArgumentError, "rc-gate key '#{@rc}' is not a valid RC id or image tag" unless @rc.match?(RC_ID_FORMAT)
 
     @bucket, @key = results_location
     previous = read_result
@@ -82,6 +85,20 @@ class RcGateTickService
   end
 
   private
+
+  KEY_MODES = ["pin", "image"].freeze
+
+  def gate_key
+    mode = @env["RC_GATE_KEY_BY"].presence || "pin"
+    raise ArgumentError, "RC_GATE_KEY_BY must be one of #{KEY_MODES.join('|')} (got '#{mode}')" unless KEY_MODES.include?(mode)
+
+    key = if mode == "image"
+            @env["RC_GATE_IMAGE_TAG"]
+          elsif @env["DEV_PIN_KIND"] == "rc"
+            @env["DEV_PIN_RC"]
+          end
+    key.presence
+  end
 
   def advance
     started = Time.iso8601(@result["started_at"])
