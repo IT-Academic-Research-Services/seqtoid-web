@@ -497,12 +497,12 @@ class PhyloTreeNgsController < ApplicationController
   end
 
   def get_additional_reference_accession_ids(pipeline_run_ids, tax_id)
-    additional_reference_accession_ids = Set.new()
+    additional_reference_accession_ids = Set.new
     # TODO: refactor this to query AccessionCoverageStats instead of fetching from s3
     pipeline_run_ids.each do |pipeline_run_id|
       coverage_viz_summary_s3_path = current_power.pipeline_runs.find(pipeline_run_id).coverage_viz_summary_s3_path
       if coverage_viz_summary_s3_path
-        coverage_viz_summary = S3Util.get_s3_file(coverage_viz_summary_s3_path)
+        coverage_viz_summary = S3Util.get_s3_file(coverage_viz_summary_s3_path, level: :warn)
         if coverage_viz_summary
           coverage_viz_summary = JSON.parse(coverage_viz_summary)
           top_accession = get_top_accession_from_coverage_viz_summary(coverage_viz_summary, tax_id)

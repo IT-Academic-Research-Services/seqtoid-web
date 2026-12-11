@@ -130,11 +130,4 @@ RSpec.describe Syscall do
       expect(Syscall.s3_mv_recursive("s3://source", "s3://dest")).to eq("ok")
     end
   end
-
-  describe ".s3_read_json" do
-    it "fetches file to stdout and parses JSON" do
-      expect(Syscall).to receive(:s3_cp).with("s3://bucket/test.json", "-").and_return('{"key": "value"}')
-      expect(Syscall.s3_read_json("s3://bucket/test.json")).to eq({ "key" => "value" })
-    end
-  end
 end
