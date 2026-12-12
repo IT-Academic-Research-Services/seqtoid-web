@@ -43,102 +43,116 @@ RSpec.describe AmrOntologyController, type: :controller do
     # create users
     before do
       sign_in @joe
+      stub_const("S3_DATABASE_BUCKET", "czid-public-references")
     end
 
     describe "GET ontology information" do
-      before do
-        s3 = Aws::S3::Client.new(stub_responses: true)
-        s3.stub_responses(:list_objects_v2, lambda { |context|
-          return {
-            is_truncated: false,
-            contents: [
-              {
-                key: "amr/ontology/#{ONTOLOGY_BUILD_DATE}/aro.json",
-                last_modified: Time.new(2019, 0o6, 20, 18, 30, 0, "-07:00"),
-                etag: "\"d70a48922d199eb2dd1ea1186c8998df\"",
-                size: 2_820_541,
-                storage_class: "STANDARD",
-              },
-            ],
-            name: context.params[:bucket].to_s,
-            prefix: context.params[:prefix].to_s,
-            max_keys: 1000,
-            key_count: 1,
-          }
-        })
-        stub_const("S3_CLIENT", s3)
-      end
-      context "when a matching gene name is found" do
+      let(:ontology_s3_uri) { "s3://czid-public-references/#{AmrOntologyController::S3_JSON_PREFIX}/#{AmrOntologyController::DEFAULT_CARD_FOLDER}/ontology.json" }
+
+      context "when the s3 file is found" do
         before do
-          # The comma is added to emulate the JSON delimiter between entries.
-          # Although in this instance we are only returning one entry,
-          # S3 always adds the comma at the end.
-          allow(S3Util).to receive(:s3_select_json).and_return(OQXB_ONTOLOGY.to_json + ",")
-          stub_const("S3_DATABASE_BUCKET", "czid-public-references")
+          allow(S3Util).to receive(:get_s3_file).and_return({ oqxb: OQXB_ONTOLOGY }.to_json)
         end
 
-        it "should return relevant information from the Ontology JSON stored on s3" do
-          expect(LogUtil).not_to receive(:log_message)
-          expect(LogUtil).not_to receive(:log_error)
+        it "when a matching gene name is found, should return relevant information from the Ontology JSON stored on s3" do
+          json_logs = capture_logging(:warn) do
+            get :fetch_ontology, params: { geneName: "Oqxb" }
+          end
 
-          get :fetch_ontology, params: { geneName: "oqxb" }
-          expect(response.content_type).to include("application/json")
-          expect(response).to have_http_status(:ok)
-          json_response = JSON.parse(response.body)
-          expect(json_response).to include_json(
-            label: OQXB_LABEL,
-            accession: OQXB_ACCESSION,
-            description: OQXB_DESCRIPTION,
-            synonyms: [],
-            publications: [
-              OQXB_PUBLICATION,
-            ],
-            geneFamily: [
-              {
-                label: OQXB_GENE_FAMILY_LABEL,
-                description: OQXB_GENE_FAMILY_DESC,
-              },
-            ],
-            drugClass: {
-              label: OQXB_DRUG_CLASS_LABEL,
-              description: OQXB_DRUG_CLASS_DESC,
-            },
-            error: ""
-          )
-        end
-      end
-
-      context "when no matching gene is found" do
-        before do
-          allow(S3Util).to receive(:s3_select_json).and_return("")
-          stub_const("S3_DATABASE_BUCKET", "czid-public-references")
-        end
-
-        it "should return an ontology object with an error message if no match is found" do
-          expect(LogUtil).not_to receive(:log_message)
-          expect(LogUtil).to receive(:log_error).with(
-            "fetch_ontology_entry failed to parse JSON []",
-            exception: satisfy { |error| error.is_a?(JSON::ParserError) },
-            s3_key: "card/card-3.2.6-wildcard-4.0.0/ontology.json",
-            gene_name: "ImNotInCard",
-            sql_expression: "SELECT * FROM S3Object[*].\"ImNotInCard\" LIMIT 1",
-            trimmed_entry: ""
-          )
-          expect(LogUtil).to receive(:log_error).with(
-            "fetch_ontology_entry failed to parse JSON []",
-            exception: satisfy { |error| error.is_a?(JSON::ParserError) },
-            s3_key: "card/card-3.2.6-wildcard-4.0.0/ontology.json",
-            gene_name: "imNotInCard",
-            sql_expression: "SELECT * FROM S3Object[*].\"imNotInCard\" LIMIT 1",
-            trimmed_entry: ""
-          )
-          get :fetch_ontology, params: { geneName: "ImNotInCard" }
           expect(response.content_type).to include("application/json")
           expect(response).to have_http_status(:ok)
 
-          json_response = JSON.parse(response.body)
-          # will try the downcased version if the uppercased version is not found
-          expect(json_response).to include_json(error: "No data for imNotInCard.")
+          json_response = JSON.parse(response.body, symbolize_names: true)
+          expect(json_response).to include(label: OQXB_LABEL,
+                                           accession: OQXB_ACCESSION,
+                                           description: OQXB_DESCRIPTION,
+                                           synonyms: [],
+                                           publications: [
+                                             OQXB_PUBLICATION,
+                                           ],
+                                           geneFamily: [
+                                             {
+                                               label: OQXB_GENE_FAMILY_LABEL,
+                                               description: OQXB_GENE_FAMILY_DESC,
+                                             },
+                                           ],
+                                           drugClass: {
+                                             label: OQXB_DRUG_CLASS_LABEL,
+                                             description: OQXB_DRUG_CLASS_DESC,
+                                           },
+                                           error: "")
+
+          expect(json_logs.length).to eq(0)
+        end
+
+        it "when no matching gene is found, should return an ontology object with an error message if no match is found" do
+          json_logs = capture_logging(:warn) do
+            get :fetch_ontology, params: { geneName: "ImNotInCard" }
+          end
+
+          expect(response.content_type).to include("application/json")
+          expect(response).to have_http_status(:ok)
+
+          json_response = JSON.parse(response.body, symbolize_names: true)
+          expect(json_response).to include(error: "No data for ImNotInCard.")
+
+          expect(json_logs.length).to eq(0)
+        end
+      end
+
+      context "when the s3 file fails to load" do
+        before do
+          allow(S3Util).to receive(:get_s3_file).and_return(nil)
+        end
+
+        it "return no data found, and log a warning" do
+          json_logs = capture_logging(:warn) do
+            get :fetch_ontology, params: { geneName: "ImNotInCard" }
+          end
+
+          expect(response.content_type).to include("application/json")
+          expect(response).to have_http_status(:ok)
+
+          json_response = JSON.parse(response.body, symbolize_names: true)
+          expect(json_response).to include(error: "No data for ImNotInCard.")
+
+          expect(json_logs.length).to eq(1)
+          expect(json_logs[0]).to include(level: "warn",
+                                          message: "failed to retrieve ontology",
+                                          payload: {
+                                            s3_uri: ontology_s3_uri,
+                                          })
+        end
+      end
+
+      context "when the s3 file fails to parse as JSON" do
+        before do
+          allow(S3Util).to receive(:get_s3_file).and_return("not valid JSON")
+        end
+
+        it "return no data found, and log a warning" do
+          json_logs = capture_logging(:warn) do
+            get :fetch_ontology, params: { geneName: "ImNotInCard" }
+          end
+
+          expect(response.content_type).to include("application/json")
+          expect(response).to have_http_status(:ok)
+
+          json_response = JSON.parse(response.body, symbolize_names: true)
+          expect(json_response).to include(error: "No data for ImNotInCard.")
+
+          expect(json_logs.length).to eq(1)
+          expect(json_logs[0]).to include(level: "error",
+                                          error: hash_including(
+                                            :message,
+                                            :stack,
+                                            kind: JSON::ParserError.name
+                                          ),
+                                          message: start_with(JSON::ParserError.name),
+                                          payload: {
+                                            message: "fetch_ontology_from_s3: failed to parse ontology as JSON from s3_uri [#{ontology_s3_uri}]",
+                                            s3_uri: ontology_s3_uri,
+                                          })
         end
       end
     end
