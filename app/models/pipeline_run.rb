@@ -861,7 +861,7 @@ class PipelineRun < ApplicationRecord
   end
 
   def db_load_accession_coverage_stats
-    coverage_viz_summary = S3Util.get_s3_file(coverage_viz_summary_s3_path)
+    coverage_viz_summary = S3Util.get_s3_file(coverage_viz_summary_s3_path, level: :warn)
     return if coverage_viz_summary.blank?
 
     coverage_viz_summary = JSON.parse(coverage_viz_summary)

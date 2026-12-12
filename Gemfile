@@ -133,8 +133,8 @@ gem 'warden', '~> 1.2'
 gem "rack-cors"
 
 # For structured logging
-gem 'rails_semantic_logger'
-gem 'semantic_logger_datadog'
+gem 'rails_semantic_logger', '~> 5.4'
+gem 'semantic_logger_datadog', '~> 1.0'
 
 # For loading all files in a directory
 gem 'require_all'

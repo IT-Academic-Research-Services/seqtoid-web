@@ -324,13 +324,9 @@ class MngsReadsStatsLoadService
       # "step_number == 3" both failed to work in production.
       if pipeline_run.send(:supports_assembly?)
         # see idseq_dag/steps/generate_annotated_fasta.py
-        begin
-          Rails.logger.info("Fetching file: #{s3_path}")
-          refined_annotated_out = Syscall.s3_read_json(s3_path)
-          unmapped_reads = refined_annotated_out["unidentified_fasta"]
-        rescue StandardError
-          Rails.logger.warn("Could not read file: #{s3_path}")
-        end
+        Rails.logger.info("Fetching file: #{s3_path}")
+        refined_annotated_out = S3Util.get_s3_file(s3_path, level: :warn)
+        unmapped_reads = JSON.parse(refined_annotated_out)["unidentified_fasta"] if refined_annotated_out.present?
       end
     end
     unmapped_reads

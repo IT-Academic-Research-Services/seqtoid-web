@@ -16,38 +16,61 @@ RSpec.describe S3Util do
   end
 
   describe "#get_s3_file" do
+    let(:s3_path) { "s3://bucket/missing" }
+
     it "returns the object body on success" do
       @s3.stub_responses(:get_object, { body: "file-contents" })
       expect(LogUtil).not_to receive(:log_exception)
       expect(LogUtil).not_to receive(:log_error)
       expect(LogUtil).not_to receive(:log_message)
-      expect(S3Util.get_s3_file("s3://bucket/key")).to eq("file-contents")
+      expect(S3Util.get_s3_file(s3_path)).to eq("file-contents")
     end
 
-    it "logs exception at default :error level and returns nil when the fetch raises (rescue arm)" do
-      @s3.stub_responses(:get_object, "NoSuchKey")
+    it "logs exception at default :error level and returns nil when the fetch raises a different error (rescue arm)" do
+      @s3.stub_responses(:get_object, "AccessDenied")
       expect(LogUtil).to receive(:log_exception).with(
-        an_instance_of(Aws::S3::Errors::NoSuchKey),
-        message: "get_s3_file: Error retrieving S3 file [s3://bucket/missing]",
+        an_instance_of(Aws::S3::Errors::AccessDenied),
+        message: "get_s3_file: Error retrieving S3 file [#{s3_path}]",
         level: :error,
-        s3_path: "s3://bucket/missing"
+        s3_path: s3_path
       )
       expect(LogUtil).not_to receive(:log_error)
       expect(LogUtil).not_to receive(:log_message)
-      expect(S3Util.get_s3_file("s3://bucket/missing")).to be_nil
+      expect(S3Util.get_s3_file(s3_path)).to be_nil
     end
 
-    it "logs exception at custom level when specified (rescue arm)" do
+    it "logs exception at default :error level and returns nil when the fetch raises NoSuchKey (rescue arm)" do
       @s3.stub_responses(:get_object, "NoSuchKey")
       expect(LogUtil).to receive(:log_exception).with(
         an_instance_of(Aws::S3::Errors::NoSuchKey),
-        message: "get_s3_file: Error retrieving S3 file [s3://bucket/missing]",
-        level: :warn,
-        s3_path: "s3://bucket/missing"
+        message: "get_s3_file: Not found [#{s3_path}]",
+        level: :error,
+        s3_path: s3_path
       )
       expect(LogUtil).not_to receive(:log_error)
       expect(LogUtil).not_to receive(:log_message)
-      expect(S3Util.get_s3_file("s3://bucket/missing", level: :warn)).to be_nil
+      expect(S3Util.get_s3_file(s3_path)).to be_nil
+    end
+
+    it "logs exception at custom level and returns nil when the fetch raises NoSuchKey (rescue arm)" do
+      @s3.stub_responses(:get_object, "NoSuchKey")
+      expect(LogUtil).not_to receive(:log_exception)
+      expect(LogUtil).not_to receive(:log_error)
+      expect(LogUtil).not_to receive(:log_message)
+
+      json_logs = capture_logging(:info) do
+        expect(S3Util.get_s3_file(s3_path, level: :warn)).to be_nil
+      end
+
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(environment: "test",
+                                      error: hash_including(:message, :stack, kind: Aws::S3::Errors::NoSuchKey.name),
+                                      level: "warn",
+                                      message: a_string_starting_with("#{Aws::S3::Errors::NoSuchKey.name}: "),
+                                      payload: {
+                                        message: "get_s3_file: Not found [#{s3_path}]",
+                                        s3_path: s3_path,
+                                      })
     end
   end
 
