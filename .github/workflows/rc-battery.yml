@@ -1,37 +1,45 @@
 name: rc-battery (release-candidate test battery)
 
-# Runs every required release-candidate check against dev while dev is pinned to the RC, and
+# Runs every required release-candidate check against ENV-STAGING once the RC has shipped there, and
 # records each result on the RC with seqtoid-gitops' `bin/release rc record-check`. An RC goes to
-# staging only when every required check is `pass` and a second person signs off; that gate lives
+# env-prod only when every required check is `pass` and a second person signs off; that gate lives
 # in seqtoid-gitops, this workflow only feeds it.
 #
+# Tom 2026-12-10: an RC never pins or locks dev, and does not lock staging. `cut-rc` writes the RC
+# record; `release ship --to staging` deploys it (staging takes a vetting RC) and sets staged_at; this
+# battery then tests what staging serves. resolve skips an RC that has not shipped to staging. Nothing
+# stops another build reaching staging mid-battery: the rollout leg re-checks that staging still
+# serves the RC at the end, so a replaced RC fails and is re-run, never passes by accident.
+#
 # The legs REUSE the nightly regime's tiers (the same reusable workflows nightly-full-regime.yml
-# calls), at the RC's source commit, with the E2E and pipeline legs ON regardless of the NIGHTLY_*
-# vars. Required check -> leg:
-#   browser_e2e          e2e-automation.yml against dev (smoke config + base-url)      REAL
-#   pipeline_e2e         dev rc-gate CronJob result: benchmark sample through dev's     REAL, needs
-#                        deployed pipeline on the RC build (dev_benchmark job)          CronJob + role
-#   aupr                 same result: floor + tolerance vs the last RELEASED RC's       REAL, needs
-#                        result + report digest (scripts/rc-battery/aupr_gate.py)       CronJob + role
-#   contract_api         contract-api.yml                                               REAL
-#   data_integrity       data-integrity.yml                                             REAL
-#   dast                 dast-zap.yml (OWASP ZAP) against dev at the RC commit          REAL
-#   migration_rehearsal  verdict of the env-staging rehearsal (Aurora clone, RC image)  REAL, needs the
-#                        s3://seqtoid-staging-rc-rehearsal/rc-rehearsal/<rc-id>/result.json  staging app
-#   error_budget         dev ALB 5xx rate since the cut (+ Sentry new issues; advisory  REAL
-#                        while vars.RC_ERROR_BUDGET_SENTRY=advisory)
-#   smoke_gate           dev pinned to the RC + smoke gate on in dev's values + dev     REAL
-#                        serves the RC commit
-#   cutover_check        same + post-cutover check on + still serving after its window  REAL
-# Requests to dev carry header x-seqtoid-ci-key (secret DEV_WAF_CI_KEY): dev's WAF blocks GitHub
-# runner IPs otherwise (cypherid-web-infra envs/dev/web-waf, FJ-1265).
-# pipeline_e2e/aupr read s3://<RC_BENCH_BUCKET>/rc-gates/<rc-id>/result.json (written by the in-app
-# rc-gate CronJob on dev) with vars.RC_BATTERY_ROLE, waiting up to RC_GATE_WAIT_MINUTES (180).
+# calls), at the RC's source commit. Required check -> leg:
+#   browser_e2e          e2e-automation.yml against env-staging (smoke config + base-url),  REAL, needs
+#                        logged in as secrets STAGING_CZID_USERNAME / STAGING_CZID_PASSWORD   the secrets
+#   pipeline_e2e         staging rc-gate CronJob result (rcGate.keyBy image): a benchmark   REAL, needs
+#                        sample through staging's deployed pipeline on the RC build         staging rc-gate
+#   aupr                 same result: floor + tolerance vs the last RELEASED RC's result    values + bucket
+#                        + report digest (scripts/rc-battery/aupr_gate.py)
+#   contract_api         contract-api.yml                                                   REAL
+#   data_integrity       data-integrity.yml                                                 REAL
+#   dast                 dast-zap.yml (OWASP ZAP) against env-staging at the RC commit      REAL
+#   migration_rehearsal  staging's REAL migrate (Tom 2026-12-10): the PreSync migrate Job   REAL
+#                        (db:migrate:with_data + seed:migrate) is on in staging's values and
+#                        staging serves the RC, so its migrations applied (a failing migrate
+#                        fails the sync and the RC never serves)
+#   error_budget         env-staging ALB 5xx rate since the RC shipped (+ Sentry new issues; REAL, needs
+#                        advisory while vars.RC_ERROR_BUDGET_SENTRY=advisory)               RC_STAGING_METRICS_ROLE
+#   smoke_gate           smoke gate on in staging's values + staging's values deploy the    REAL
+#                        RC digest + staging serves the RC commit
+#   cutover_check        same + post-cutover check on + still serving after its window      REAL
+# Requests to env-staging carry header x-seqtoid-ci-key (secret STAGING_WAF_CI_KEY) when it is set, in
+# case staging's WAF blocks GitHub runner IPs the way dev's does.
+# pipeline_e2e/aupr read s3://<RC_BENCH_BUCKET>/rc-gates/<image tag>/result.json (written by the
+# in-app rc-gate CronJob on env-staging, keyed by the image tag it serves) with vars.RC_BATTERY_ROLE
+# (the bucket policy grants it read), waiting up to RC_GATE_WAIT_MINUTES (180).
 # aupr: nt/nr AUPR >= RC_AUPR_FLOOR (0.98); vs the newest released RC's result (same dataset and
-# srm_version only) a relative change above RC_AUPR_TOLERANCE (0.01) in EITHER direction fails, and
-# a different report_digest fails unless RC_REPORT_DIGEST_ENFORCE=false (then a warning). With no
-# comparable baseline the floor alone decides. pipeline-aupr.yml (the in-runner seqtoid-workflows
-# benchmark) stays the nightly regime's proxy; the battery no longer uses it.
+# srm_version only; looked up by that RC's image tag) a relative change above RC_AUPR_TOLERANCE (0.01)
+# in EITHER direction fails, and a different report_digest fails unless RC_REPORT_DIGEST_ENFORCE=false
+# (then a warning). With no comparable baseline the floor alone decides.
 # A leg that is not built records `fail` ("not implemented"), never `pass`: an RC must not go green
 # on a stub. Missing configuration records `fail` ("not configured").
 #
@@ -42,7 +50,7 @@ on:
   workflow_dispatch:
     inputs:
       rc_id:
-        description: "RC to test (e.g. rc-2026.11.10). Must be the latest RC and in state vetting."
+        description: "RC to test (e.g. rc-2026.11.10). Must be the latest RC, in state vetting, and shipped to staging."
         required: true
   schedule:
     # Tuesday 20:00 America/Los_Angeles. GitHub cron is UTC with no DST, so both twins are listed:
@@ -73,6 +81,7 @@ jobs:
       commit: ${{ steps.sha.outputs.commit }}
       commit8: ${{ steps.sha.outputs.commit8 }}
       cut_at: ${{ steps.rc.outputs.cut_at }}
+      staged_at: ${{ steps.rc.outputs.staged_at }}
       repository: ${{ steps.rc.outputs.repository }}
     steps:
       - name: Keep only the schedule twin for LA's current offset
@@ -131,7 +140,7 @@ jobs:
           _gitops/bin/release rc show --latest --json > rc.json
           scripts/rc-battery/rc-context.sh rc.json "${WANT:-}" | tee -a "$GITHUB_OUTPUT"
           if [ -n "${WANT:-}" ] && grep -q '^run=false' "$GITHUB_OUTPUT"; then
-            echo "::error::Asked to test ${WANT}, which is not the latest RC in state vetting (see above)."
+            echo "::error::Asked to test ${WANT}, which is not the latest RC in state vetting and on env-staging (see above)."
             exit 1
           fi
 
@@ -160,11 +169,13 @@ jobs:
       contents: read
     with:
       # The SeqtoID smoke set (e2e/setup/smoke.config.ts): login, my_data, upload page, read-only
-      # API. The full staging suite (gauntlet config) needs CZI-era fixtures dev does not have and
-      # ran for hours. RC_E2E_CONFIG=gauntlet switches back to it. The config must exist at the
-      # RC's commit (ref below): an RC cut before smoke.config.ts landed fails this leg.
+      # API, against env-staging (which serves the RC). The full suite (gauntlet config) needs
+      # CZI-era fixtures and runs for hours; RC_E2E_CONFIG=gauntlet switches to it. The config must
+      # exist at the RC's commit (ref below).
       node-environment: ${{ vars.RC_E2E_CONFIG || 'smoke' }}
-      base-url: ${{ vars.RC_DEV_BASE_URL || 'https://dev.seqtoid.org' }}
+      base-url: ${{ vars.RC_BASE_URL || 'https://env-staging.seqtoid.org' }}
+      # env-staging's own service user (secrets STAGING_CZID_USERNAME / STAGING_CZID_PASSWORD).
+      credentials-prefix: STAGING_
       test-category: ${{ vars.RC_E2E_CATEGORY || 'smoke' }}
       should-run-with-feature-flags: false
       ref: ${{ needs.resolve.outputs.commit }}
@@ -194,7 +205,7 @@ jobs:
     secrets: inherit
 
   dast:
-    # OWASP ZAP against dev while it serves the RC. dast-zap.yml returns result (pass|fail) and a
+    # OWASP ZAP against env-staging while it serves the RC. dast-zap.yml returns result (pass|fail) and a
     # one-line summary, and uploads the HTML/JSON report as an artifact of this run.
     name: dast
     needs: resolve
@@ -203,18 +214,18 @@ jobs:
     permissions:
       contents: read
     with:
-      target_url: ${{ vars.RC_DEV_BASE_URL || 'https://dev.seqtoid.org' }}
+      target_url: ${{ vars.RC_BASE_URL || 'https://env-staging.seqtoid.org' }}
       ref: ${{ needs.resolve.outputs.commit }}
     secrets: inherit
 
   # ---- RC-only legs ----------------------------------------------------------------------------
 
-  dev_benchmark:
-    # pipeline_e2e + aupr from the dev rc-gate run: while dev is pinned to the RC, an in-app
-    # CronJob runs a known benchmark sample through dev's DEPLOYED pipeline and writes
-    # s3://<bench bucket>/rc-gates/<rc-id>/result.json. This job waits for that file to reach a
-    # terminal state, then judges both checks with scripts/rc-battery/aupr_gate.py.
-    name: pipeline_e2e + aupr (dev benchmark)
+  benchmark:
+    # pipeline_e2e + aupr from env-staging's rc-gate run: an in-app CronJob (rcGate.keyBy image) runs
+    # a known benchmark sample through staging's DEPLOYED pipeline once per build staging serves, and
+    # writes s3://<bench bucket>/rc-gates/<image tag>/result.json. This job waits for the RC tag's
+    # file to reach a terminal state, then judges both checks with scripts/rc-battery/aupr_gate.py.
+    name: pipeline_e2e + aupr (staging benchmark)
     needs: resolve
     if: ${{ needs.resolve.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
@@ -232,7 +243,7 @@ jobs:
     env:
       RC_ID: ${{ needs.resolve.outputs.rc_id }}
       IMAGE_TAG: ${{ needs.resolve.outputs.tag || format('sha-{0}', needs.resolve.outputs.commit8) }}
-      BUCKET: ${{ vars.RC_BENCH_BUCKET || 'seqtoid-bench-dev-491013321714' }}
+      BUCKET: ${{ vars.RC_BENCH_BUCKET || 'seqtoid-staging-rc-bench' }}
       CI_ACCOUNT_ID: ${{ vars.CI_ACCOUNT_ID || '491013321714' }}
       ROLE: ${{ vars.RC_BATTERY_ROLE }}
       GATE: scripts/rc-battery/aupr_gate.py
@@ -248,7 +259,7 @@ jobs:
           fi
           case "$ROLE" in arn:*) arn="$ROLE" ;; *) arn="arn:aws:iam::${CI_ACCOUNT_ID}:role/${ROLE}" ;; esac
           { echo "status=ready"; echo "role_arn=${arn}"; } >> "$GITHUB_OUTPUT"
-      - name: Configure AWS (dev, rc-gates read)
+      - name: Configure AWS (dev battery role; staging rc-gates read via the bucket policy)
         if: ${{ steps.pre.outputs.status == 'ready' }}
         uses: aws-actions/configure-aws-credentials@517a711dbcd0e402f90c77e7e2f81e849156e31d # v6
         with:
@@ -256,7 +267,7 @@ jobs:
           role-session-name: rc-battery-bench-${{ github.run_id }}
           role-duration-seconds: 14400
           aws-region: ${{ env.AWS_REGION }}
-      - name: Wait for the dev benchmark result
+      - name: Wait for the staging benchmark result
         id: poll
         if: ${{ steps.pre.outputs.status == 'ready' }}
         env:
@@ -265,7 +276,8 @@ jobs:
           set -uo pipefail
           wait="${WAIT_MINUTES}"
           if [ "$wait" -gt 225 ]; then echo "::warning::RC_GATE_WAIT_MINUTES=${wait} clamped to 225 (4h role session)"; wait=225; fi
-          src="s3://${BUCKET}/rc-gates/${RC_ID}/result.json"
+          # Keyed by the image tag staging serves (rcGate.keyBy image), not the RC id.
+          src="s3://${BUCKET}/rc-gates/${IMAGE_TAG}/result.json"
           deadline=$(( $(date +%s) + wait * 60 ))
           last_err=""
           while :; do
@@ -316,9 +328,13 @@ jobs:
           # PyYAML for the RC records: the same pinned requirements the release CLI uses.
           pip install -q -r _gitops/requirements.txt
           base="$(python3 "$GATE" baseline --records-dir _gitops/releases/rc --exclude "$RC_ID")"
+          base_tag="$(python3 "$GATE" baseline --records-dir _gitops/releases/rc --exclude "$RC_ID" --field tag)"
           echo "baseline_rc=${base}" >> "$GITHUB_OUTPUT"
           if [ -z "$base" ]; then echo "no released RC yet"; exit 0; fi
-          if ! aws s3 cp --only-show-errors "s3://${BUCKET}/rc-gates/${base}/result.json" baseline.json 2> s3.err; then
+          # Staging results are keyed by image tag. An RC released before the gate ran on staging
+          # has none there (404 below): the floor alone decides until one is released.
+          if [ -z "$base_tag" ] || ! aws s3 cp --only-show-errors "s3://${BUCKET}/rc-gates/${base_tag}/result.json" baseline.json 2> s3.err; then
+            [ -n "$base_tag" ] || { echo "::warning::released RC ${base} has no image tag in its record"; exit 0; }
             cat s3.err
             # 404: that RC was released before the rc-gate existed -> no comparable baseline.
             # Anything else fails this step, and aupr fails closed on it.
@@ -346,14 +362,15 @@ jobs:
           fi
           note=(); [ -z "$MISSING_NOTE" ] || note=(--missing-note "$MISSING_NOTE")
           base=(); [ -z "$BASE_RC" ] || base=(--baseline baseline.json --baseline-rc "$BASE_RC")
-          python3 "$GATE" pipeline --result result.json --rc "$RC_ID" --image-tag "$IMAGE_TAG" ${note[@]+"${note[@]}"} \
+          # The staging result's "rc" is the image tag it was keyed by.
+          python3 "$GATE" pipeline --result result.json --rc "$IMAGE_TAG" --image-tag "$IMAGE_TAG" ${note[@]+"${note[@]}"} \
             | sed 's/^/pe_/' | tee -a "$GITHUB_OUTPUT"
           if [ "$BASE_OUTCOME" != "success" ]; then
             # Fail closed: without the baseline lookup, a floor-only pass would hide a drift.
             printf 'aupr_status=fail\naupr_reason=baseline lookup %s; see the job log\n' "$BASE_OUTCOME" | tee -a "$GITHUB_OUTPUT"
             exit 1
           fi
-          python3 "$GATE" aupr --result result.json --rc "$RC_ID" --image-tag "$IMAGE_TAG" ${note[@]+"${note[@]}"} ${base[@]+"${base[@]}"} \
+          python3 "$GATE" aupr --result result.json --rc "$IMAGE_TAG" --image-tag "$IMAGE_TAG" ${note[@]+"${note[@]}"} ${base[@]+"${base[@]}"} \
             --floor "$FLOOR" --tolerance "$TOLERANCE" --digest-enforce "$DIGEST_ENFORCE" \
             --verdict-out aupr-verdict.json --summary-out aupr-summary.md \
             | sed 's/^/aupr_/' | tee -a "$GITHUB_OUTPUT"
@@ -370,129 +387,6 @@ jobs:
             aupr-verdict.json
           if-no-files-found: ignore
 
-  migration_rehearsal:
-    # The rehearsal runs IN env-staging (seqtoid-web chart deploy/charts/seqtoid-rc-rehearsal, forgejo
-    # 1267): while dev is pinned to the RC, a CronJob there fast-clones the env-staging Aurora cluster,
-    # runs scripts/rc-battery/migration-rehearsal.sh from the RC image against the clone (no AWS identity,
-    # throwaway Redis), deletes the clone and writes
-    # s3://<RC_REHEARSAL_BUCKET>/rc-rehearsal/<rc-id>/result.json. GitHub runners cannot reach a private
-    # Aurora, so this job only waits for that verdict and judges it. The bucket (staging account) grants
-    # RC_BATTERY_ROLE read through its bucket policy.
-    name: migration_rehearsal
-    needs: resolve
-    if: ${{ needs.resolve.outputs.run == 'true' }}
-    runs-on: ubuntu-24.04
-    # Same 4h role session as dev_benchmark; the wait is clamped to 225 minutes in the poll step.
-    timeout-minutes: 270
-    permissions:
-      contents: read
-      id-token: write
-    outputs:
-      status: ${{ steps.result.outputs.status }}
-      reason: ${{ steps.result.outputs.reason }}
-    env:
-      RC_ID: ${{ needs.resolve.outputs.rc_id }}
-      DIGEST: ${{ needs.resolve.outputs.digest }}
-      BUCKET: ${{ vars.RC_REHEARSAL_BUCKET || 'seqtoid-staging-rc-rehearsal' }}
-      CI_ACCOUNT_ID: ${{ vars.CI_ACCOUNT_ID || '491013321714' }}
-      ROLE: ${{ vars.RC_BATTERY_ROLE }}
-    steps:
-      - name: Preconditions
-        id: pre
-        run: |
-          if [ -z "${ROLE}" ]; then
-            echo "status=fail" >> "$GITHUB_OUTPUT"
-            echo "reason=not configured: vars.RC_BATTERY_ROLE (needs read on s3://${BUCKET}/rc-rehearsal/) is unset" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          case "$ROLE" in arn:*) arn="$ROLE" ;; *) arn="arn:aws:iam::${CI_ACCOUNT_ID}:role/${ROLE}" ;; esac
-          { echo "status=ready"; echo "role_arn=${arn}"; } >> "$GITHUB_OUTPUT"
-      - name: Configure AWS (dev battery role; staging verdict bucket read)
-        if: ${{ steps.pre.outputs.status == 'ready' }}
-        uses: aws-actions/configure-aws-credentials@517a711dbcd0e402f90c77e7e2f81e849156e31d # v6
-        with:
-          role-to-assume: ${{ steps.pre.outputs.role_arn }}
-          role-session-name: rc-battery-migrate-${{ github.run_id }}
-          role-duration-seconds: 14400
-          aws-region: ${{ env.AWS_REGION }}
-      - name: Wait for the env-staging rehearsal verdict
-        id: poll
-        if: ${{ steps.pre.outputs.status == 'ready' }}
-        env:
-          WAIT_MINUTES: ${{ vars.RC_REHEARSAL_WAIT_MINUTES || '180' }}
-        run: |
-          set -uo pipefail
-          wait="${WAIT_MINUTES}"
-          if [ "$wait" -gt 225 ]; then echo "::warning::RC_REHEARSAL_WAIT_MINUTES=${wait} clamped to 225 (4h role session)"; wait=225; fi
-          src="s3://${BUCKET}/rc-rehearsal/${RC_ID}/result.json"
-          deadline=$(( $(date +%s) + wait * 60 ))
-          while :; do
-            rm -f result.json
-            if aws s3 cp --only-show-errors "$src" result.json 2> s3.err; then
-              state="$(jq -r '.state // empty' result.json 2>/dev/null || true)"
-              got_digest="$(jq -r '.image_digest // empty' result.json 2>/dev/null || true)"
-              # A verdict for another build of this RC id is stale; keep waiting for this digest's.
-              if [ "$got_digest" = "$DIGEST" ]; then
-                case "$state" in succeeded|failed) echo "verdict: ${state}"; break ;; esac
-              fi
-              echo "$(date -u +%H:%M:%S) ${src}: state '${state:-?}' (digest ${got_digest:0:19}); waiting"
-            else
-              if ! grep -q -E '\(404\)|NoSuchKey|Not Found' s3.err; then
-                err="$(tr '\n' ' ' < s3.err | cut -c1-200)"
-                echo "::error::cannot read ${src} as ${ROLE}: ${err}"
-                echo "read_error=cannot read the verdict as ${ROLE} (check the role grant and the ${BUCKET} bucket policy): ${err}" >> "$GITHUB_OUTPUT"
-                rm -f result.json
-                exit 0
-              fi
-              echo "$(date -u +%H:%M:%S) ${src}: not written yet"
-            fi
-            if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "gave up after ${wait} minutes"
-              echo "timed_out=${wait}" >> "$GITHUB_OUTPUT"
-              break
-            fi
-            sleep 60
-          done
-      - name: Result
-        id: result
-        if: ${{ always() }}
-        env:
-          PRE: ${{ steps.pre.outputs.status }}
-          PRE_REASON: ${{ steps.pre.outputs.reason }}
-          READ_ERROR: ${{ steps.poll.outputs.read_error }}
-          TIMED_OUT: ${{ steps.poll.outputs.timed_out }}
-        run: |
-          set -uo pipefail
-          s=fail
-          if [ "$PRE" != "ready" ]; then r="${PRE_REASON:-preconditions did not run}"
-          elif [ -n "$READ_ERROR" ]; then r="$READ_ERROR"
-          elif [ ! -s result.json ]; then r="no verdict at s3://${BUCKET}/rc-rehearsal/${RC_ID}/result.json after ${TIMED_OUT:-?} minutes (is dev pinned to ${RC_ID} and the env-staging seqtoid-rc-rehearsal app enabled?)"
-          else
-            state="$(jq -r '.state // empty' result.json)"
-            if [ "$(jq -r '.image_digest // empty' result.json)" != "$DIGEST" ] || [ "$(jq -r '.rc // empty' result.json)" != "$RC_ID" ]; then
-              r="verdict is for another build (rc $(jq -r '.rc' result.json), digest $(jq -r '.image_digest' result.json | cut -c1-19)); waited ${TIMED_OUT:-?} minutes for ${DIGEST:0:19}"
-            elif [ "$state" = "succeeded" ]; then
-              s=pass; r="db:migrate:with_data applied on a clone of $(jq -r '.source_cluster' result.json) (attempt $(jq -r '.attempt' result.json)), parity checked, re-run converged"
-            elif [ "$state" = "failed" ]; then
-              r="rehearsal failed on a clone of $(jq -r '.source_cluster' result.json): $(jq -r '.error // "see log_tail"' result.json | cut -c1-300)"
-            else
-              r="rehearsal still '${state}' after ${TIMED_OUT:-?} minutes: $(jq -r '.error // ""' result.json | cut -c1-200)"
-            fi
-            if [ -n "$(jq -r '.log_tail // empty' result.json)" ]; then
-              { echo "### migration_rehearsal log tail (${RC_ID})"; echo '```'; jq -r '.log_tail' result.json | tail -n 60; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-            fi
-          fi
-          { echo "status=$s"; echo "reason=$r"; } >> "$GITHUB_OUTPUT"
-          echo "migration_rehearsal: $s ($r)"
-          [ "$s" = "pass" ]
-      - name: Keep the verdict
-        if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: rc-rehearsal-${{ needs.resolve.outputs.rc_id }}
-          path: result.json
-          if-no-files-found: ignore
-
   error_budget:
     name: error_budget
     needs: resolve
@@ -506,29 +400,41 @@ jobs:
       reason: ${{ steps.budget.outputs.reason }}
     steps:
       - uses: actions/checkout@v6
-      # One role for the battery: RC_BATTERY_ROLE (full ARN, or a role name in CI_ACCOUNT_ID) has
-      # CloudWatch read. RC_METRICS_ROLE (a full ARN) is only a fallback when it is unset.
-      - name: Pick the CloudWatch read role
+      # env-staging's ALB metrics live in the staging account. The battery's OIDC role
+      # (RC_BATTERY_ROLE, dev account) chains into RC_STAGING_METRICS_ROLE (a full ARN in the staging
+      # account that trusts it, CloudWatch read only). Either unset -> the 5xx part is "not configured".
+      - name: Pick the roles
         id: cwrole
         env:
-          METRICS_ROLE: ${{ vars.RC_METRICS_ROLE }}
           BATTERY_ROLE: ${{ vars.RC_BATTERY_ROLE }}
+          STAGING_ROLE: ${{ vars.RC_STAGING_METRICS_ROLE }}
           CI_ACCOUNT_ID: ${{ vars.CI_ACCOUNT_ID || '491013321714' }}
         run: |
-          r="${BATTERY_ROLE:-$METRICS_ROLE}"
+          r="${BATTERY_ROLE}"
           case "$r" in ''|arn:*) ;; *) r="arn:aws:iam::${CI_ACCOUNT_ID}:role/${r}" ;; esac
-          echo "arn=${r}" >> "$GITHUB_OUTPUT"
-      - name: Configure AWS (dev, CloudWatch read)
+          if [ -n "$r" ] && [[ "${STAGING_ROLE}" == arn:* ]]; then
+            { echo "arn=${r}"; echo "staging_arn=${STAGING_ROLE}"; } >> "$GITHUB_OUTPUT"
+          fi
+      - name: Configure AWS (dev battery role)
         if: ${{ steps.cwrole.outputs.arn != '' }}
         uses: aws-actions/configure-aws-credentials@517a711dbcd0e402f90c77e7e2f81e849156e31d # v6
         with:
           role-to-assume: ${{ steps.cwrole.outputs.arn }}
           role-session-name: rc-battery-budget-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
-      - name: Sentry new issues + dev 5xx rate since the cut
+      - name: Chain into the staging CloudWatch read role
+        if: ${{ steps.cwrole.outputs.staging_arn != '' }}
+        uses: aws-actions/configure-aws-credentials@517a711dbcd0e402f90c77e7e2f81e849156e31d # v6
+        with:
+          role-to-assume: ${{ steps.cwrole.outputs.staging_arn }}
+          role-chaining: true
+          role-session-name: rc-battery-budget-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Sentry new issues + env-staging 5xx rate since the RC shipped
         id: budget
         env:
-          CUT_AT: ${{ needs.resolve.outputs.cut_at }}
+          # The window starts when the RC reached staging, not when it was cut.
+          CUT_AT: ${{ needs.resolve.outputs.staged_at }}
           SENTRY_URL: ${{ vars.RC_SENTRY_URL || 'https://sentry.io' }}
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECTS: ${{ vars.RC_SENTRY_PROJECTS }}
@@ -539,23 +445,28 @@ jobs:
           MAX_5XX_RATE: ${{ vars.RC_ERROR_BUDGET_MAX_5XX_RATE || '0.01' }}
           # advisory while Sentry's quota is exhausted (FJ-1265): Sentry reported, 5xx decides.
           SENTRY_MODE: ${{ vars.RC_ERROR_BUDGET_SENTRY || 'required' }}
-          ALB_LB: ${{ steps.cwrole.outputs.arn != '' && vars.RC_DEV_ALB_LB || '' }}
+          ALB_LB: ${{ steps.cwrole.outputs.staging_arn != '' && vars.RC_STAGING_ALB_LB || '' }}
         run: |
           set -euo pipefail
           scripts/rc-battery/error-budget.sh | tee -a "$GITHUB_OUTPUT"
           grep -q '^status=pass' "$GITHUB_OUTPUT"
 
   rollout:
-    # FJ-1265. CI cannot read dev's Argo Rollout, but both gates are enforced by the cluster, so what
-    # dev SERVES is the evidence, once we confirm the gates were on and nothing else can deploy:
-    #   smoke_gate     PreSync smoke Job: a failing gate fails the sync, the RC image never serves.
-    #   cutover_check  pingpong post-cutover probe (count x interval): a failure moves traffic back
-    #                  to the previous build.
-    # Pass = dev's merged values (chart at the RC commit + cypherid-web-infra dev.yaml + dev-pin.yaml)
-    # have the gate on, dev is pinned to THIS RC (so no other build can replace it), and dev serves
-    # the RC commit -- for cutover_check, still serving it after the post-cutover window has fully
-    # elapsed. A gate turned off (break-glass) fails its check: not proven.
-    name: smoke_gate + cutover_check
+    # What env-staging SERVES is the evidence, once we confirm its gates were on and its values deploy
+    # this RC (the cluster enforces the gates; CI cannot read staging's Argo Rollout):
+    #   smoke_gate           PreSync smoke Job: a failing gate fails the sync, the RC image never serves.
+    #   cutover_check        pingpong post-cutover probe (count x interval): a failure moves traffic
+    #                        back to the previous build.
+    #   migration_rehearsal  PreSync migrate Job (db:migrate:with_data + seed:migrate): a failing
+    #                        migration fails the sync, so serving the RC proves its migrations applied
+    #                        to staging's real database (Tom 2026-12-10: staging's real migrate, not a
+    #                        clone rehearsal).
+    # Pass = staging's merged values (chart at the RC commit + cypherid-web-infra staging.yaml) have the
+    # gate on and deploy the RC's digest, and staging serves the RC commit -- for cutover_check, still
+    # serving it after the post-cutover window has fully elapsed. Staging is NOT locked to the RC: if
+    # another build replaces it mid-battery, the final probe sees that and the checks fail (re-run).
+    # A gate turned off (break-glass) fails its check: not proven.
+    name: smoke_gate + cutover_check + migration_rehearsal
     needs: resolve
     if: ${{ needs.resolve.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
@@ -567,12 +478,15 @@ jobs:
       smoke_reason: ${{ steps.verdict.outputs.smoke_reason }}
       cutover_status: ${{ steps.verdict.outputs.cutover_status }}
       cutover_reason: ${{ steps.verdict.outputs.cutover_reason }}
+      migrate_status: ${{ steps.verdict.outputs.migrate_status }}
+      migrate_reason: ${{ steps.verdict.outputs.migrate_reason }}
     env:
-      BASE: ${{ vars.RC_DEV_BASE_URL || 'https://dev.seqtoid.org' }}
+      BASE: ${{ vars.RC_BASE_URL || 'https://env-staging.seqtoid.org' }}
       WANT: ${{ needs.resolve.outputs.commit8 }}
       RC_ID: ${{ needs.resolve.outputs.rc_id }}
-      # Dev's WAF blocks GitHub-hosted runner IPs; this header skips only its IP-list rule groups.
-      CI_KEY: ${{ secrets.DEV_WAF_CI_KEY }}
+      RC_DIGEST: ${{ needs.resolve.outputs.digest }}
+      # Sent only when set: dev's WAF blocks GitHub-hosted runner IPs; staging's may too.
+      CI_KEY: ${{ secrets.STAGING_WAF_CI_KEY }}
     steps:
       # The battery's scripts come from this workflow's ref; the chart values from the RC commit.
       - uses: actions/checkout@v6
@@ -585,39 +499,36 @@ jobs:
           client-id: ${{ vars.GH_ACTIONS_HELPER_CLIENT_ID }}
           private-key: ${{ secrets.GH_ACTIONS_HELPER_PK }}
           owner: ${{ github.repository_owner }}
-      - name: Which gates protect dev (the values Argo syncs)
+      - name: Which gates protect env-staging (the values Argo syncs)
         id: gates
         env:
           GH_TOKEN: ${{ steps.app_token.outputs.token }}
           INFRA_REPO: ${{ vars.INFRA_REPO || 'IT-Academic-Research-Services/cypherid-web-infra' }}
+          ENV_VALUES: ${{ vars.RC_ENV_VALUES || 'staging.yaml' }}
           COMMIT: ${{ needs.resolve.outputs.commit }}
         run: |
           set -euo pipefail
           pip install -q pyyaml==6.0.2
           raw() { gh api -H "Accept: application/vnd.github.raw" "$1"; }
           raw "repos/${GITHUB_REPOSITORY}/contents/deploy/charts/seqtoid-web/values.yaml?ref=${COMMIT}" > chart-values.yaml
-          dir=deploy/argocd/values/seqtoid-web
-          for f in dev.yaml dev-pin.yaml; do
-            raw "repos/${INFRA_REPO}/contents/${dir}/${f}?ref=main" > "infra-${f}"
-          done
-          python3 scripts/rc-battery/dev-gates.py chart-values.yaml infra-dev.yaml infra-dev-pin.yaml \
-            | tee -a "$GITHUB_OUTPUT"
-      - name: Is dev serving the RC, and still after the post-cutover window?
+          raw "repos/${INFRA_REPO}/contents/deploy/argocd/values/seqtoid-web/${ENV_VALUES}?ref=main" > env-values.yaml
+          python3 scripts/rc-battery/env-gates.py chart-values.yaml env-values.yaml | tee -a "$GITHUB_OUTPUT"
+      - name: Is env-staging serving the RC, and still after the post-cutover window?
         id: serve
         env:
           WAIT_MINUTES: ${{ vars.RC_ROLLOUT_WAIT_MINUTES || '20' }}
           WINDOW_S: ${{ steps.gates.outputs.cutover_window_s }}
         run: |
           set -uo pipefail
-          [ -n "${CI_KEY}" ] || echo "::warning::secret DEV_WAF_CI_KEY is unset; dev's WAF will likely answer 403"
+          hdr=(); [ -z "${CI_KEY}" ] || hdr=(-H "x-seqtoid-ci-key: ${CI_KEY}")
           probe() {
             local page; page="$(mktemp)"
-            code=$(curl -s -o "$page" -w '%{http_code}' --max-time 15 -H "x-seqtoid-ci-key: ${CI_KEY}" "${BASE}/" || echo 000)
+            code=$(curl -s -o "$page" -w '%{http_code}' --max-time 15 ${hdr[@]+"${hdr[@]}"} "${BASE}/" || echo 000)
             served="$(sed -n 's/.*GIT_RELEASE_SHA = "\([0-9a-f]*\)".*/\1/p' "$page" | head -n1)"
             rm -f "$page"
             echo "$(date -u +%H:%M:%S) HTTP ${code} serving '${served:-unknown}' (want ${WANT})"
           }
-          # 1. wait for dev to serve the RC (a rollout may still be finishing)
+          # 1. wait for staging to serve the RC (a rollout may still be finishing)
           deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
           while :; do
             probe
@@ -639,8 +550,10 @@ jobs:
         env:
           SMOKE: ${{ steps.gates.outputs.smoke_gate }}
           CUTOVER: ${{ steps.gates.outputs.cutover_check }}
-          PIN_KIND: ${{ steps.gates.outputs.pin_kind }}
-          PIN_RC: ${{ steps.gates.outputs.pin_rc }}
+          MIGRATE: ${{ steps.gates.outputs.migrate }}
+          MIGRATE_CMD: ${{ steps.gates.outputs.migrate_command }}
+          VALUES_DIGEST: ${{ steps.gates.outputs.image_digest }}
+          VALUES_TAG: ${{ steps.gates.outputs.image_tag }}
           FIRST_CODE: ${{ steps.serve.outputs.first_code }}
           FIRST: ${{ steps.serve.outputs.first_served }}
           LAST_CODE: ${{ steps.serve.outputs.last_code }}
@@ -649,36 +562,43 @@ jobs:
         run: |
           set -uo pipefail
           out() { printf '%s_status=%s\n%s_reason=%s\n' "$1" "$2" "$1" "$3" | tee -a "$GITHUB_OUTPUT"; }
+          all() { out smoke fail "$1"; out cutover fail "$1"; out migrate fail "$1"; }
           if [ -z "${SMOKE}" ]; then
-            r="could not read dev's deploy values (see the 'Which gates' step)"; out smoke fail "$r"; out cutover fail "$r"; exit 1
+            all "could not read env-staging's deploy values (see the 'Which gates' step)"; exit 1
           fi
-          if [ "${PIN_KIND}" != "rc" ] || [ "${PIN_RC}" != "${RC_ID}" ]; then
-            r="dev is not pinned to ${RC_ID} (dev-pin.yaml: kind=${PIN_KIND} rc=${PIN_RC:-none}), so another build could replace it"
-            out smoke fail "$r"; out cutover fail "$r"; exit 1
+          if [ "${VALUES_DIGEST}" != "${RC_DIGEST}" ]; then
+            all "env-staging's values deploy ${VALUES_TAG:-?} (${VALUES_DIGEST:0:19}), not ${RC_ID} (${RC_DIGEST:0:19}): ship the RC to staging, or another build replaced it"
+            exit 1
           fi
           if [ "${FIRST_CODE}" != "200" ] || [ "${FIRST}" != "${WANT}" ]; then
-            r="dev answered HTTP ${FIRST_CODE:-000} serving '${FIRST:-unknown}', not the RC commit ${WANT}: the rollout did not complete or was rolled back"
-            out smoke fail "$r"; out cutover fail "$r"; exit 1
+            all "env-staging answered HTTP ${FIRST_CODE:-000} serving '${FIRST:-unknown}', not the RC commit ${WANT}: the rollout did not complete or was rolled back"
+            exit 1
           fi
           if [ "${SMOKE}" = "on" ]; then
-            out smoke pass "dev serves ${WANT}; the PreSync smoke gate is on in dev's values (a failing gate blocks the sync)"
+            out smoke pass "env-staging serves ${WANT}; the PreSync smoke gate is on in its values (a failing gate blocks the sync)"
           else
-            out smoke fail "dev serves ${WANT} but smoke.gate is OFF in dev's values (break-glass): not proven"
+            out smoke fail "env-staging serves ${WANT} but smoke.gate is OFF in its values (break-glass): not proven"
+          fi
+          if [ "${MIGRATE}" = "on" ]; then
+            out migrate pass "env-staging serves ${WANT}, so its PreSync migrate Job (${MIGRATE_CMD}) succeeded on staging's database (a failing migration blocks the sync)"
+          else
+            out migrate fail "env-staging serves ${WANT} but migrate.enabled is OFF in its values: the RC's migrations were not applied by the deploy"
           fi
           if [ "${CUTOVER}" != "on" ]; then
-            out cutover fail "dev serves ${WANT} but the pingpong post-cutover check is OFF in dev's values: not proven"
+            out cutover fail "env-staging serves ${WANT} but the pingpong post-cutover check is OFF in its values: not proven"
           elif [ "${LAST_CODE}" = "200" ] && [ "${LAST}" = "${WANT}" ]; then
-            out cutover pass "dev still serves ${WANT} ${STABLE_S}s later, past the post-cutover check window (a failure moves traffic back)"
+            out cutover pass "env-staging still serves ${WANT} ${STABLE_S}s later, past the post-cutover check window (a failure moves traffic back)"
           else
-            out cutover fail "dev served ${WANT}, then HTTP ${LAST_CODE:-000} serving '${LAST:-unknown}' ${STABLE_S:-?}s later: rolled back or unstable"
+            out cutover fail "env-staging served ${WANT}, then HTTP ${LAST_CODE:-000} serving '${LAST:-unknown}' ${STABLE_S:-?}s later: rolled back, unstable, or replaced by another build"
           fi
-          grep -q '^smoke_status=pass' "$GITHUB_OUTPUT" && grep -q '^cutover_status=pass' "$GITHUB_OUTPUT"
+          grep -q '^smoke_status=pass' "$GITHUB_OUTPUT" && grep -q '^cutover_status=pass' "$GITHUB_OUTPUT" \
+            && grep -q '^migrate_status=pass' "$GITHUB_OUTPUT"
 
   # ---- record ----------------------------------------------------------------------------------
 
   record:
     name: Record results on the RC
-    needs: [resolve, browser_e2e, dev_benchmark, contract_api, data_integrity, dast, migration_rehearsal, error_budget, rollout]
+    needs: [resolve, browser_e2e, benchmark, contract_api, data_integrity, dast, error_budget, rollout]
     if: ${{ always() && needs.resolve.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
     steps:
@@ -708,19 +628,18 @@ jobs:
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RC_E2E_CATEGORY: ${{ vars.RC_E2E_CATEGORY || 'smoke' }}
           BROWSER: ${{ needs.browser_e2e.result }}
-          PE_S: ${{ needs.dev_benchmark.outputs.pipeline_status }}
-          PE_R: ${{ needs.dev_benchmark.outputs.pipeline_reason }}
-          AU_S: ${{ needs.dev_benchmark.outputs.aupr_status }}
-          AU_R: ${{ needs.dev_benchmark.outputs.aupr_reason }}
-          BENCH_JOB: ${{ needs.dev_benchmark.result }}
+          PE_S: ${{ needs.benchmark.outputs.pipeline_status }}
+          PE_R: ${{ needs.benchmark.outputs.pipeline_reason }}
+          AU_S: ${{ needs.benchmark.outputs.aupr_status }}
+          AU_R: ${{ needs.benchmark.outputs.aupr_reason }}
+          BENCH_JOB: ${{ needs.benchmark.result }}
           CONTRACT: ${{ needs.contract_api.result }}
           DATA: ${{ needs.data_integrity.result }}
           DAST_RES: ${{ needs.dast.outputs.result }}
           DAST_SUM: ${{ needs.dast.outputs.summary }}
           DAST_JOB: ${{ needs.dast.result }}
-          MIG_S: ${{ needs.migration_rehearsal.outputs.status }}
-          MIG_R: ${{ needs.migration_rehearsal.outputs.reason }}
-          MIG_JOB: ${{ needs.migration_rehearsal.result }}
+          MIG_S: ${{ needs.rollout.outputs.migrate_status }}
+          MIG_R: ${{ needs.rollout.outputs.migrate_reason }}
           EB_S: ${{ needs.error_budget.outputs.status }}
           EB_R: ${{ needs.error_budget.outputs.reason }}
           EB_JOB: ${{ needs.error_budget.result }}
@@ -741,16 +660,16 @@ jobs:
           job() { if [ "$2" = "success" ]; then rec "$1" pass "$URL" "$3"; else rec "$1" fail "$URL" "job result: ${2:-none}"; fi; }
           leg() { if [ -n "$2" ]; then rec "$1" "$2" "$URL" "$3"; else rec "$1" fail "$URL" "leg did not report (job result: ${4:-none})"; fi; }
 
-          job browser_e2e "$BROWSER" "Playwright ${RC_E2E_CATEGORY} suite against dev"
+          job browser_e2e "$BROWSER" "Playwright ${RC_E2E_CATEGORY} suite against env-staging"
           leg pipeline_e2e "$PE_S" "$PE_R" "$BENCH_JOB"
           leg aupr "$AU_S" "$AU_R" "$BENCH_JOB"
           job contract_api "$CONTRACT" ""
           job data_integrity "$DATA" ""
           case "$DAST_RES" in
-            pass|fail) rec dast "$DAST_RES" "$URL" "OWASP ZAP vs dev: ${DAST_SUM}" ;;
+            pass|fail) rec dast "$DAST_RES" "$URL" "OWASP ZAP vs env-staging: ${DAST_SUM}" ;;
             *) rec dast fail "$URL" "ZAP leg reported '${DAST_RES:-nothing}' (job result: ${DAST_JOB:-none})" ;;
           esac
-          leg migration_rehearsal "$MIG_S" "$MIG_R" "$MIG_JOB"
+          leg migration_rehearsal "$MIG_S" "$MIG_R" "$RO_JOB"
           leg error_budget "$EB_S" "$EB_R" "$EB_JOB"
           leg smoke_gate "$SG_S" "$SG_R" "$RO_JOB"
           leg cutover_check "$CC_S" "$CC_R" "$RO_JOB"

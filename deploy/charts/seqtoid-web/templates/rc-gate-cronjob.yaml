@@ -4,10 +4,15 @@
 {{- fail "rcGate.ownerEmail must be set when rcGate.enabled is true (owner of the RC Benchmarks project)" -}}
 {{- end -}}
 {{- $pin := .Values.pin | default dict -}}
-# Release-candidate AUPR gate tick (deploy lanes). While dev is pinned to an RC
-# (pin.kind rc), each tick runs `rake rc_gate:tick`, which advances the gate sample
-# through dev's real pipeline + benchmark on the RC build and writes
-# <resultsPrefix>/<rc>/result.json for the CI gate. Unpinned, the task is a no-op.
+{{- if not (has (.Values.rcGate.keyBy | default "pin") (list "pin" "image")) -}}
+{{- fail "rcGate.keyBy must be pin or image" -}}
+{{- end -}}
+# Release-candidate AUPR gate tick (deploy lanes). Each tick runs `rake rc_gate:tick`, which
+# advances the gate sample through this environment's real pipeline + benchmark and writes
+# <resultsPrefix>/<key>/result.json for the CI gate. rcGate.keyBy picks the key:
+#   pin    (default) the RC dev is pinned to (pin.kind rc); unpinned, the task is a no-op. Legacy.
+#   image  the image tag this environment serves (env-staging, where RCs are vetted after they
+#          ship): every build is gated once, keyed by its sha-<commit> tag.
 #
 # Same image/SA/nodeSelector/env/entrypoint shape as the taxon-refresh CronJob. Not
 # an Argo hook: a standing scheduled resource. OFF by default (rcGate.enabled), so
@@ -68,6 +73,8 @@ spec:
                 - name: DEV_PIN_RC
                   value: {{ . | quote }}
                 {{- end }}
+                - name: RC_GATE_KEY_BY
+                  value: {{ .Values.rcGate.keyBy | default "pin" | quote }}
                 - name: RC_GATE_IMAGE_TAG
                   value: {{ .Values.image.tag | toString | quote }}
                 - name: RC_GATE_RESULTS_PREFIX

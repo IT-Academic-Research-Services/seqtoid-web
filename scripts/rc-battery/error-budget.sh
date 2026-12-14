@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# error_budget leg of the RC battery: has dev, running the RC, stayed inside its error budget since
-# the RC was cut? Prints `status=pass|fail` and `reason=...` (for $GITHUB_OUTPUT); details go to
-# stderr. Never exits non-zero for a budget breach -- the caller records the result.
+# error_budget leg of the RC battery: has env-staging, running the RC, stayed inside its error budget
+# since the RC shipped there (CUT_AT = the RC's staged_at)? Prints `status=pass|fail` and `reason=...`
+# (for $GITHUB_OUTPUT); details go to stderr. Never exits non-zero for a budget breach -- the caller records the result.
 #
 # 1. Sentry: issue groups FIRST SEEN since the cut, at or above MIN_LEVEL, with at least MIN_EVENTS
-#    events, across SENTRY_PROJECTS (the dev projects). More than MAX_NEW_ISSUES of them -> fail.
-# 2. 5xx rate: (HTTPCode_Target_5XX_Count + HTTPCode_ELB_5XX_Count) / RequestCount on dev's ALB
+#    events, across SENTRY_PROJECTS (the env-staging projects). More than MAX_NEW_ISSUES -> fail.
+# 2. 5xx rate: (HTTPCode_Target_5XX_Count + HTTPCode_ELB_5XX_Count) / RequestCount on env-staging's ALB
 #    (AWS/ApplicationELB, dimension LoadBalancer=ALB_LB) since the cut. Above MAX_5XX_RATE -> fail.
 #
 # Missing configuration is a FAIL ("not configured: ..."), never a skip: an RC must not go green on
@@ -98,7 +98,7 @@ cw_sum() {
     --output json | jq '[.Datapoints[].Sum] | add // 0'
 }
 if [ -z "${ALB_LB:-}" ]; then
-  fails+=("not configured: 5xx rate (need RC_DEV_ALB_LB, the dev ALB's LoadBalancer dimension, and RC_METRICS_ROLE)")
+  fails+=("not configured: 5xx rate (need RC_STAGING_ALB_LB, the env-staging ALB's LoadBalancer dimension, and RC_STAGING_METRICS_ROLE)")
 elif ! t5="$(cw_sum HTTPCode_Target_5XX_Count)" || ! e5="$(cw_sum HTTPCode_ELB_5XX_Count)" || ! req="$(cw_sum RequestCount)"; then
   fails+=("CloudWatch query for the dev ALB failed")
 else

@@ -41,6 +41,14 @@ on:
           run fails fast instead of holding a runner for the 6h default.
         required: false
         default: 360
+      credentials-prefix:
+        type: string
+        description: >-
+          Prefix of the login secrets: the suite logs in with secrets.<prefix>CZID_USERNAME and
+          <prefix>CZID_PASSWORD. Empty = CZID_USERNAME / CZID_PASSWORD (the dev service user). The RC
+          battery passes STAGING_ to log in to env-staging as the staging service user.
+        required: false
+        default: ""
 
   workflow_dispatch:
     inputs:
@@ -88,8 +96,10 @@ jobs:
       contents: read
     env:
       CI: true
-      CZID_USERNAME: ${{secrets.CZID_USERNAME}}
-      CZID_PASSWORD: ${{secrets.CZID_PASSWORD}}
+      # credentials-prefix is a workflow_call input; on workflow_dispatch it is empty, so the
+      # default CZID_USERNAME / CZID_PASSWORD apply.
+      CZID_USERNAME: ${{ secrets[format('{0}CZID_USERNAME', inputs.credentials-prefix)] }}
+      CZID_PASSWORD: ${{ secrets[format('{0}CZID_PASSWORD', inputs.credentials-prefix)] }}
       NODE_ENV: ${{inputs.node-environment}}
       # Consumed by gauntlet.config.ts to retarget the whole suite at the ephemeral candidate env.
       # Empty for the built-in envs, whose configs hardcode their own baseURL and ignore this.
