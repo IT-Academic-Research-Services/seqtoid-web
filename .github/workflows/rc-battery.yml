@@ -40,6 +40,10 @@ name: rc-battery (release-candidate test battery)
 # srm_version only; looked up by that RC's image tag) a relative change above RC_AUPR_TOLERANCE (0.01)
 # in EITHER direction fails, and a different report_digest fails unless RC_REPORT_DIGEST_ENFORCE=false
 # (then a warning). With no comparable baseline the floor alone decides.
+# Recording: the `record` job records the eight non-benchmark checks as soon as they finish; the
+# `benchmark` job records pipeline_e2e + aupr itself when the gate result is judged; `verdict` then reads
+# the RC record and fails unless every required check is pass. Nobody waits on the benchmark to see the
+# rest.
 # A leg that is not built records `fail` ("not implemented"), never `pass`: an RC must not go green
 # on a stub. Missing configuration records `fail` ("not configured").
 #
@@ -301,16 +305,17 @@ jobs:
             [ "$(date +%s)" -lt "$deadline" ] || { echo "gave up after ${wait} minutes"; break; }
             sleep 60
           done
+      # Always: this job records its own two checks on the RC (also when not configured).
       - name: Generate app token
         id: app_token
-        if: ${{ steps.pre.outputs.status == 'ready' }}
+        if: ${{ always() }}
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           client-id: ${{ vars.GH_ACTIONS_HELPER_CLIENT_ID }}
           private-key: ${{ secrets.GH_ACTIONS_HELPER_PK }}
           owner: ${{ github.repository_owner }}
       - name: Check out the RC records (seqtoid-gitops)
-        if: ${{ steps.pre.outputs.status == 'ready' }}
+        if: ${{ always() }}
         uses: actions/checkout@v6
         with:
           repository: ${{ github.repository_owner }}/seqtoid-gitops
@@ -376,6 +381,26 @@ jobs:
             | sed 's/^/aupr_/' | tee -a "$GITHUB_OUTPUT"
           cat aupr-summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
           grep -q '^pe_status=pass' "$GITHUB_OUTPUT" && grep -q '^aupr_status=pass' "$GITHUB_OUTPUT"
+      # Recorded here, the moment the benchmark is judged, so the other eight checks (the record
+      # job) never wait on it. A verdict the step did not produce is recorded as fail.
+      - name: Record pipeline_e2e + aupr on the RC
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          RELEASE: _gitops/bin/release
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PE_S: ${{ steps.verdict.outputs.pe_status }}
+          PE_R: ${{ steps.verdict.outputs.pe_reason }}
+          AU_S: ${{ steps.verdict.outputs.aupr_status }}
+          AU_R: ${{ steps.verdict.outputs.aupr_reason }}
+        run: |
+          set -uo pipefail
+          pip install -q -r _gitops/requirements.txt
+          { echo "### ${RC_ID}: benchmark checks"; echo "| check | status | note |"; echo "| --- | --- | --- |"; } >> "$GITHUB_STEP_SUMMARY"
+          errors=0
+          scripts/rc-battery/record.sh pipeline_e2e "${PE_S:-fail}" "$URL" "${PE_R:-benchmark leg did not produce a verdict}" || errors=1
+          scripts/rc-battery/record.sh aupr "${AU_S:-fail}" "$URL" "${AU_R:-benchmark leg did not produce a verdict}" || errors=1
+          [ "$errors" -eq 0 ] || { echo "::error::record-check failed for a benchmark check"; exit 1; }
       - name: Keep the result, baseline and verdict
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -598,7 +623,8 @@ jobs:
 
   record:
     name: Record results on the RC
-    needs: [resolve, browser_e2e, benchmark, contract_api, data_integrity, dast, error_budget, rollout]
+    # Not the benchmark: it records pipeline_e2e + aupr itself, so these eight land as soon as they finish.
+    needs: [resolve, browser_e2e, contract_api, data_integrity, dast, error_budget, rollout]
     if: ${{ always() && needs.resolve.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
     steps:
@@ -628,11 +654,6 @@ jobs:
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RC_E2E_CATEGORY: ${{ vars.RC_E2E_CATEGORY || 'smoke' }}
           BROWSER: ${{ needs.browser_e2e.result }}
-          PE_S: ${{ needs.benchmark.outputs.pipeline_status }}
-          PE_R: ${{ needs.benchmark.outputs.pipeline_reason }}
-          AU_S: ${{ needs.benchmark.outputs.aupr_status }}
-          AU_R: ${{ needs.benchmark.outputs.aupr_reason }}
-          BENCH_JOB: ${{ needs.benchmark.result }}
           CONTRACT: ${{ needs.contract_api.result }}
           DATA: ${{ needs.data_integrity.result }}
           DAST_RES: ${{ needs.dast.outputs.result }}
@@ -661,8 +682,6 @@ jobs:
           leg() { if [ -n "$2" ]; then rec "$1" "$2" "$URL" "$3"; else rec "$1" fail "$URL" "leg did not report (job result: ${4:-none})"; fi; }
 
           job browser_e2e "$BROWSER" "Playwright ${RC_E2E_CATEGORY} suite against env-staging"
-          leg pipeline_e2e "$PE_S" "$PE_R" "$BENCH_JOB"
-          leg aupr "$AU_S" "$AU_R" "$BENCH_JOB"
           job contract_api "$CONTRACT" ""
           job data_integrity "$DATA" ""
           case "$DAST_RES" in
@@ -675,4 +694,45 @@ jobs:
           leg cutover_check "$CC_S" "$CC_R" "$RO_JOB"
 
           [ "$errors" -eq 0 ] || exit 1
-          if [ "$red" -ne 0 ]; then echo "::error::${RC_ID} is not green: at least one required check is not pass (see summary)."; exit 1; fi
+          if [ "$red" -ne 0 ]; then echo "::error::${RC_ID}: at least one of these checks is not pass (see summary)."; exit 1; fi
+
+  verdict:
+    # Is the RC green? Read from the RC record itself once both recorders are done, so it counts
+    # every required check (including any recorded by an earlier run) rather than this run's outputs.
+    name: RC verdict
+    needs: [resolve, record, benchmark]
+    if: ${{ always() && needs.resolve.outputs.run == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Generate app token
+        id: app_token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.GH_ACTIONS_HELPER_CLIENT_ID }}
+          private-key: ${{ secrets.GH_ACTIONS_HELPER_PK }}
+          owner: ${{ github.repository_owner }}
+      - name: Check out the release scripts (seqtoid-gitops)
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/seqtoid-gitops
+          ref: ${{ vars.GITOPS_REF || 'main' }}
+          token: ${{ steps.app_token.outputs.token }}
+          path: _gitops
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Every required check pass?
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          RC_ID: ${{ needs.resolve.outputs.rc_id }}
+        run: |
+          set -euo pipefail
+          pip install -q -r _gitops/requirements.txt
+          _gitops/bin/release rc show "$RC_ID" --json > rc.json
+          jq -r '.required_checks[] as $c | "\($c) \(.checks[$c].status // "missing")"' rc.json | tee checks.txt
+          not_pass="$(awk '$2 != "pass" {print $1}' checks.txt | paste -sd, -)"
+          if [ -n "$not_pass" ]; then
+            echo "::error::${RC_ID} is not green: ${not_pass}"
+            exit 1
+          fi
+          echo "### ${RC_ID} is green: every required check passed" >> "$GITHUB_STEP_SUMMARY"
