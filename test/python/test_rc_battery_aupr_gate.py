@@ -162,7 +162,7 @@ class AuprTest(unittest.TestCase):
     def test_released_rc_without_result_is_bootstrap(self):
         v = gate.aupr_verdict(result(), RC, TAG, baseline=None, baseline_rc="rc-2026.11.03")
         self.assertEqual(v["status"], "pass")
-        self.assertIn("rc-2026.11.03 has no dev benchmark result", v["reason"])
+        self.assertIn("rc-2026.11.03 has no benchmark result", v["reason"])
 
     def test_malformed_metrics(self):
         for bad in (None, "0.99", True, float("nan")):
@@ -213,6 +213,14 @@ class BaselineTest(unittest.TestCase):
     def test_excludes_self(self):
         recs = copy.deepcopy(self.RECORDS[:2])
         self.assertEqual(gate.select_baseline(recs, "rc-2026.11.03"), "rc-2026.10.27")
+
+    def test_field_tag(self):
+        # env-staging keys rc-gate results by image tag, so the battery looks the baseline up by tag.
+        recs = copy.deepcopy(self.RECORDS)
+        recs[1]["tag"] = "sha-1234abcd"
+        self.assertEqual(gate.select_baseline(recs, RC, field="tag"), "sha-1234abcd")
+        recs[1].pop("tag")
+        self.assertIsNone(gate.select_baseline(recs, RC, field="tag"))
 
     @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
     def test_reads_yaml_records(self):

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""pipeline_e2e + aupr legs of the RC battery, from the dev benchmark result.
+"""pipeline_e2e + aupr legs of the RC battery, from the rc-gate benchmark result.
 
-The rc-gate CronJob on dev runs a known benchmark sample through dev's deployed pipeline while dev
-is pinned to the RC, and writes s3://<bench bucket>/rc-gates/<rc-id>/result.json:
+The rc-gate CronJob runs a known benchmark sample through the environment's deployed pipeline and
+writes s3://<bench bucket>/rc-gates/<key>/result.json. On env-staging the key (and the result's
+"rc") is the image tag staging serves (rcGate.keyBy image); on dev it was the pinned RC id (legacy):
 
   {"schema": 1, "rc", "image_tag", "dataset", "srm_version", "state": running|succeeded|failed,
    "sample_id", "pipeline_run_id", "pipeline_status", "benchmark_workflow_run_id",
@@ -13,8 +14,9 @@ Subcommands (stdlib only, except `baseline`, which parses the YAML RC records wi
 
   pipeline --result F --rc ID --image-tag T
       pipeline_e2e: pass iff the result is this RC's, state succeeded and the pipeline run completed.
-  baseline --records-dir DIR --exclude ID
-      prints the id of the most recently RELEASED RC (newest released_at), or nothing.
+  baseline --records-dir DIR --exclude ID [--field id|tag]
+      prints the id (or, with --field tag, the image tag) of the most recently RELEASED RC (newest
+      released_at), or nothing.
   aupr --result F --rc ID --image-tag T [--baseline F --baseline-rc ID] [--floor --tolerance
        --digest-enforce true|false --verdict-out F --summary-out F]
       aupr: floor, then (when a comparable baseline exists) tolerance in either direction and
@@ -35,7 +37,7 @@ METRICS = ("nt_aupr", "nr_aupr")
 TERMINAL = ("succeeded", "failed")
 # PipelineRun job_status for a run that finished (app/models/pipeline_run.rb STATUS_CHECKED).
 COMPLETED_PIPELINE = ("CHECKED",)
-NEVER_STARTED = "dev benchmark never started (is the rc-gate CronJob enabled and dev pinned to this RC?)"
+NEVER_STARTED = "benchmark never started (is the rc-gate CronJob enabled where the RC is deployed?)"
 
 
 def load_result(path):
@@ -76,16 +78,17 @@ def pipeline_verdict(result, rc, image_tag, problem=None, missing_note=None):
     pstatus = result.get("pipeline_status")
     where = f"sample {result.get('sample_id')} run {run} on {result.get('dataset')}"
     if state not in TERMINAL:
-        return "fail", f"dev benchmark did not finish in time (state {state!r}; {where})"
+        return "fail", f"benchmark did not finish in time (state {state!r}; {where})"
     if state == "failed":
-        return "fail", f"dev benchmark failed: {result.get('error') or 'no error recorded'} ({where})"
+        return "fail", f"benchmark failed: {result.get('error') or 'no error recorded'} ({where})"
     if run is None or str(pstatus or "").upper() not in COMPLETED_PIPELINE:
         return "fail", f"state succeeded but the pipeline run did not complete (status {pstatus!r}; {where})"
-    return "pass", f"{where} completed ({pstatus}) through dev's deployed pipeline on {image_tag}"
+    return "pass", f"{where} completed ({pstatus}) through the deployed pipeline on {image_tag}"
 
 
-def select_baseline(records, exclude=None):
-    """records: parsed RC records. Newest released_at among state `released`, excluding `exclude`."""
+def select_baseline(records, exclude=None, field="id"):
+    """records: parsed RC records. Newest released_at among state `released`, excluding `exclude`.
+    Returns that record's `field` (id or tag)."""
     released = [
         r
         for r in records
@@ -94,7 +97,7 @@ def select_baseline(records, exclude=None):
     released = [r for r in released if r.get("released_at")]
     if not released:
         return None
-    return max(released, key=lambda r: str(r["released_at"]))["id"]
+    return max(released, key=lambda r: str(r["released_at"])).get(field)
 
 
 def load_records(records_dir):
@@ -164,7 +167,7 @@ def aupr_verdict(
     why_not = None
     if baseline is None:
         why_not = (
-            f"released RC {baseline_rc} has no dev benchmark result" if baseline_rc else "no RC has been released yet"
+            f"released RC {baseline_rc} has no benchmark result" if baseline_rc else "no RC has been released yet"
         )
     else:
         for key in ("dataset", "srm_version"):
@@ -263,10 +266,11 @@ def main(argv=None):
     b = sub.add_parser("baseline")
     b.add_argument("--records-dir", required=True)
     b.add_argument("--exclude")
+    b.add_argument("--field", choices=("id", "tag"), default="id")
     args = ap.parse_args(argv)
 
     if args.cmd == "baseline":
-        print(select_baseline(load_records(args.records_dir), args.exclude) or "")
+        print(select_baseline(load_records(args.records_dir), args.exclude, args.field) or "")
         return 0
 
     result, problem = load_result(args.result)

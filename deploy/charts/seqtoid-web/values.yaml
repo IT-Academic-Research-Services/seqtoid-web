@@ -689,6 +689,9 @@ taxonRefresh:
 # app/services/rc_gate_tick_service.rb (result.json contract).
 rcGate:
   enabled: false
+  # What a gate run belongs to: pin (the RC dev is pinned to; legacy) or image (the image tag this
+  # environment serves; env-staging vets RCs after they ship). See templates/rc-gate-cronjob.yaml.
+  keyBy: pin
   schedule: "*/15 * * * *"
   # s3://<bucket>/<prefix>/ ; the tick writes <prefix>/<rc>/result.json.
   resultsPrefix: ""
