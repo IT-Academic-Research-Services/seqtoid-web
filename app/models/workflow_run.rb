@@ -48,6 +48,8 @@ class WorkflowRun < ApplicationRecord
   belongs_to :user
   has_and_belongs_to_many :bulk_downloads
 
+  # Release-candidate benchmark gate: record its benchmark as soon as it finishes (RcGateTickJob).
+  after_commit :tick_rc_gate, on: :update, if: :rc_gate_tick_due?
   before_destroy :cleanup_relations
   before_destroy :cleanup_s3
 
@@ -560,6 +562,19 @@ class WorkflowRun < ApplicationRecord
   end
 
   private
+
+  TERMINAL_STATUSES = [STATUS[:succeeded], STATUS[:succeeded_with_issue], *FAILED_REMOTE_STATUSES].freeze
+
+  # Only the gate's benchmark run, only on its transition to a terminal status, and only where the
+  # rc-gate is enabled.
+  def rc_gate_tick_due?
+    RcGateTickJob.enabled? && workflow == WORKFLOW[:benchmark] && saved_change_to_status? &&
+      TERMINAL_STATUSES.include?(status)
+  end
+
+  def tick_rc_gate
+    RcGateTickJob.enqueue_for(sample)
+  end
 
   def cleanup_s3
     return if sfn_output_path.blank?
