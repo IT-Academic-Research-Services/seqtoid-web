@@ -22,7 +22,7 @@
 #   GEOCOMPLY_AKEY              operator akey (iss/sub of our token; must match the result's akey)
 #   GEOCOMPLY_SIGNING_KEY       EC P-256 private key, PEM (SEC1 or PKCS8)
 #   GEOCOMPLY_SIGNING_KEY_ID    the portal's signing key id (sk_...), sent as the JWT kid
-#   GEOCOMPLY_RESULT_KEYS_URL   GeoComply's geodata-jwt-keys URL for this environment (live key set)
+#   GEOCOMPLY_RESULT_KEYS_URL   GeoComply's engine key set URL for this environment (geodata-jwt-keys or JWKS)
 #   GEOCOMPLY_RESULT_KEYS_JSON  a pinned copy of that key set, used when the URL is unset or unreachable
 #
 # FAIL-CLOSED: missing configuration, no usable engine keys, or any failed check means status "failed".
@@ -197,22 +197,44 @@ module ExportControl
         raw.present? ? parse_key_set(raw) : []
       end
 
-      # geodata-jwt-keys payload: {"status":"success","keys":[{"kid","public_key" (base64 PEM),"not_after"}]}.
-      # Entries that do not decode, or are past not_after, are skipped.
+      # Two key set formats are accepted:
+      #   geodata-jwt-keys  {"status":"success","keys":[{"kid","public_key" (base64 PEM),"not_after"}]}
+      #   standard JWKS     {"keys":[{"kty":"EC","crv":"P-256","x","y","kid","use","key_ops"}]} -- what
+      #                     GeoComply serves at .../bootstrap/jwks (env-staging, 2026-12)
+      # Only EC P-256 signing keys are used (ES256 is the only accepted result algorithm). Entries that do
+      # not decode, are past not_after, or are marked for another use (use / key_ops) are skipped.
       def parse_key_set(json)
         body = JSON.parse(json)
-        return [] unless body.is_a?(Hash) && body["status"] == "success" && body["keys"].is_a?(Array)
+        return [] unless body.is_a?(Hash) && body["keys"].is_a?(Array)
+        return [] if body.key?("status") && body["status"] != "success"
 
         body["keys"].filter_map do |entry|
-          next unless entry.is_a?(Hash) && entry["kid"].is_a?(String) && entry["public_key"].is_a?(String)
+          next unless entry.is_a?(Hash) && entry["kid"].is_a?(String)
           next if entry["not_after"].present? && Time.iso8601(entry["not_after"]) <= Time.current
 
-          [entry["kid"], OpenSSL::PKey::EC.new(Base64.decode64(entry["public_key"]))]
-        rescue ArgumentError, OpenSSL::PKey::PKeyError
+          key = if entry["public_key"].is_a?(String)
+                  OpenSSL::PKey::EC.new(Base64.decode64(entry["public_key"]))
+                elsif jwk_signing_key?(entry)
+                  JWT::JWK.import(entry.slice("kty", "crv", "x", "y", "kid")).verify_key
+                end
+          [entry["kid"], key] if key.is_a?(OpenSSL::PKey::EC)
+        rescue ArgumentError, OpenSSL::OpenSSLError, JWT::JWKError # PKeyError and EC::Point::Error both
           nil
         end
       rescue JSON::ParserError
         []
+      end
+
+      # A public EC P-256 JWK meant for verifying signatures. A JWK that carries a private part ("d") is
+      # refused: GeoComply never needs to send one, so its presence means the set is wrong.
+      def jwk_signing_key?(entry)
+        return false unless entry["kty"] == "EC" && entry["crv"] == "P-256"
+        return false unless entry["x"].is_a?(String) && entry["y"].is_a?(String)
+        return false if entry.key?("d")
+        return false if entry["use"].present? && entry["use"] != "sig"
+        return false if entry["key_ops"].is_a?(Array) && !entry["key_ops"].include?("verify")
+
+        true
       end
 
       def issued_for?(packet, ctx)
