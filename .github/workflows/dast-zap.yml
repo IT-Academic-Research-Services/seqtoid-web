@@ -5,8 +5,9 @@ name: DAST (OWASP ZAP baseline)
 # as the repo's trivy/checkov baselines.
 #
 # What it does:
-#   1. Refuses any target that is not https://dev.seqtoid.org or https://pr-<N>.dev.seqtoid.org
-#      (allowlist below), so nobody points it at staging/prod by accident.
+#   1. Refuses any target that is not https://dev.seqtoid.org, https://pr-<N>.dev.seqtoid.org or
+#      https://env-staging.seqtoid.org (allowlist below), so nobody points it at prod by accident.
+#      env-staging is allowed because the RC battery vets release candidates there (rc-battery.yml).
 #   2. Runs zap-baseline.py (spider capped at 2 minutes, passive rules only; NO active/attack
 #      scan) from the official ZAP image pinned by digest -- no third-party GitHub Action.
 #   3. scripts/dast/zap_compare.py reduces each finding to (alertRef, risk, normalized path) and
@@ -42,7 +43,7 @@ on:
   workflow_call:
     inputs:
       target_url:
-        description: "Deployed URL to scan (allowlisted: https://dev.seqtoid.org or https://pr-<N>.dev.seqtoid.org)"
+        description: "Deployed URL to scan (allowlisted: https://dev.seqtoid.org, https://pr-<N>.dev.seqtoid.org, https://env-staging.seqtoid.org)"
         type: string
         required: true
       ref:
@@ -65,7 +66,7 @@ on:
   workflow_dispatch:
     inputs:
       target_url:
-        description: "Deployed URL to scan (allowlisted: https://dev.seqtoid.org or https://pr-<N>.dev.seqtoid.org)"
+        description: "Deployed URL to scan (allowlisted: https://dev.seqtoid.org, https://pr-<N>.dev.seqtoid.org, https://env-staging.seqtoid.org)"
         type: string
         required: true
         default: https://dev.seqtoid.org
@@ -104,9 +105,10 @@ jobs:
           FAIL_ON: ${{ inputs.fail_on }}
         run: |
           set -euo pipefail
-          # Only dev and its per-PR preview sandboxes. Anchored; no paths, ports or userinfo.
-          if ! printf '%s' "${TARGET_URL}" | grep -Eq '^https://(dev|pr-[0-9]+\.dev)\.seqtoid\.org/?$'; then
-            echo "::error::Refusing to scan '${TARGET_URL}': only https://dev.seqtoid.org or https://pr-<N>.dev.seqtoid.org are allowed."
+          # Only dev, its per-PR preview sandboxes, and env-staging (where the RC battery runs). Never
+          # prod. Anchored; no paths, ports or userinfo.
+          if ! printf '%s' "${TARGET_URL}" | grep -Eq '^https://(dev|pr-[0-9]+\.dev|env-staging)\.seqtoid\.org/?$'; then
+            echo "::error::Refusing to scan '${TARGET_URL}': only https://dev.seqtoid.org, https://pr-<N>.dev.seqtoid.org or https://env-staging.seqtoid.org are allowed."
             exit 1
           fi
           case "${FAIL_ON}" in
@@ -115,6 +117,9 @@ jobs:
           esac
           host="${TARGET_URL#https://}"; host="${host%/}"
           echo "slug=${host%%.*}" >> "$GITHUB_OUTPUT"
+          # Which WAF CI key belongs to this target: each environment's WAF has its own, and one
+          # environment's key is never sent to another.
+          if [ "${host}" = "env-staging.seqtoid.org" ]; then echo "key=staging" >> "$GITHUB_OUTPUT"; else echo "key=dev" >> "$GITHUB_OUTPUT"; fi
 
       - name: Checkout (.zap config + compare script)
         uses: actions/checkout@v6
@@ -126,11 +131,17 @@ jobs:
         id: reach
         env:
           TARGET_URL: ${{ inputs.target_url }}
-          CI_KEY: ${{ secrets.DEV_WAF_CI_KEY }}
+          CI_KEY: ${{ steps.target.outputs.key == 'staging' && secrets.STAGING_WAF_CI_KEY || '' }}${{ steps.target.outputs.key == 'dev' && secrets.DEV_WAF_CI_KEY || '' }}
+          KEY_NAME: ${{ steps.target.outputs.key == 'staging' && 'STAGING_WAF_CI_KEY' || 'DEV_WAF_CI_KEY' }}
         run: |
           set -uo pipefail
-          [ -n "${CI_KEY}" ] || echo "::warning::secret DEV_WAF_CI_KEY is unset; dev's WAF will likely answer 403"
-          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H "x-seqtoid-ci-key: ${CI_KEY}" "${TARGET_URL}" || echo 000)
+          hdr=()
+          if [ -n "${CI_KEY}" ]; then
+            hdr=(-H "x-seqtoid-ci-key: ${CI_KEY}")
+          else
+            echo "::warning::secret ${KEY_NAME} is unset; if this target's WAF blocks runner IPs it will answer 403"
+          fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 ${hdr[@]+"${hdr[@]}"} "${TARGET_URL}" || echo 000)
           echo "code=${code}" >> "$GITHUB_OUTPUT"
           case "$code" in
             2??|3??) echo "${TARGET_URL} answered HTTP ${code}" ;;
@@ -140,11 +151,12 @@ jobs:
         id: scan
         env:
           TARGET_URL: ${{ inputs.target_url }}
-          CI_KEY: ${{ secrets.DEV_WAF_CI_KEY }}
+          CI_KEY: ${{ steps.target.outputs.key == 'staging' && secrets.STAGING_WAF_CI_KEY || '' }}${{ steps.target.outputs.key == 'dev' && secrets.DEV_WAF_CI_KEY || '' }}
         run: |
           set -uo pipefail
           # Replacer rule: add the WAF CI header to requests for the target's origin only (the
-          # validate step already pinned TARGET_URL to dev or a dev preview).
+          # validate step already pinned TARGET_URL to the allowlist, and CI_KEY to that target's
+          # own key). No key -> no replacer rule, rather than an empty header.
           origin_re="^$(printf '%s' "${TARGET_URL%/}" | sed 's/[.]/[.]/g')(/.*)?$"
           zopts="-config replacer.full_list(0).description=waf-ci-key"
           zopts+=" -config replacer.full_list(0).enabled=true"
@@ -153,6 +165,7 @@ jobs:
           zopts+=" -config replacer.full_list(0).regex=false"
           zopts+=" -config replacer.full_list(0).replacement=${CI_KEY}"
           zopts+=" -config replacer.full_list(0).url=${origin_re}"
+          zargs=(); [ -z "${CI_KEY}" ] || zargs=(-z "${zopts}")
           mkdir -p zap-wrk
           cp .zap/rules.tsv zap-wrk/rules.tsv
           # The image runs as the 'zap' user (uid 1000); the runner workspace is uid 1001.
@@ -166,7 +179,7 @@ jobs:
           for attempt in 1 2; do
             rm -f zap-wrk/zap.json zap-wrk/zap.html
             docker run --rm -v "${PWD}/zap-wrk:/zap/wrk:rw" "${ZAP_IMAGE}" \
-              zap-baseline.py -t "${TARGET_URL}" -J zap.json -r zap.html -c rules.tsv -m 2 -I -z "${zopts}"
+              zap-baseline.py -t "${TARGET_URL}" -J zap.json -r zap.html -c rules.tsv -m 2 -I ${zargs[@]+"${zargs[@]}"}
             rc=$?
             echo "attempt ${attempt}: zap exit code ${rc}"
             if [ "${rc}" -lt 3 ] && [ -s zap-wrk/zap.json ]; then break; fi
