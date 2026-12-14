@@ -106,7 +106,12 @@ spec:
             - name: RESQUE_TERM_TIMEOUT
               value: {{ $root.Values.workerShutdown.termTimeoutSeconds | quote }}
             {{- end }}
-            {{- with $w.queue }}
+            {{- $queue := $w.queue }}
+            {{- /* The general resque pool also takes the event-driven rc-gate tick (RcGateTickJob). */}}
+            {{- if and $queue (eq $name "resque") $root.Values.rcGate.enabled }}
+            {{- $queue = printf "%s,rc_gate_tick" $queue }}
+            {{- end }}
+            {{- with $queue }}
             - name: QUEUE
               value: {{ . | quote }}
             {{- end }}

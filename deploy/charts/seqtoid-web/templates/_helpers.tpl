@@ -105,9 +105,47 @@ runtime (image ENTRYPOINT), so they are not enumerated here.
 - name: AWS_ACCOUNT_ID
   value: {{ . | quote }}
 {{- end }}
+{{- if and .Values.rcGate.enabled (not .Values.suspend) }}
+{{ include "seqtoid-web.rcGateEnv" . }}
+{{- end }}
 {{- with .Values.extraEnv }}
 {{ toYaml . }}
 {{- end }}
+{{- end -}}
+
+{{/*
+Release-candidate benchmark gate settings (RcGateTickService). On every pod while rcGate.enabled: the
+rc-gate CronJob ticks with them, and the workers run the event-driven RcGateTickJob, which the app
+enqueues only where RC_GATE_RESULTS_PREFIX is set. Non-secret configuration.
+*/}}
+{{- define "seqtoid-web.rcGateEnv" -}}
+{{- $pin := .Values.pin | default dict -}}
+{{- with $pin.kind }}
+- name: DEV_PIN_KIND
+  value: {{ . | quote }}
+{{- end }}
+{{- with $pin.rc }}
+- name: DEV_PIN_RC
+  value: {{ . | quote }}
+{{- end }}
+- name: RC_GATE_KEY_BY
+  value: {{ .Values.rcGate.keyBy | default "pin" | quote }}
+- name: RC_GATE_IMAGE_TAG
+  value: {{ .Values.image.tag | toString | quote }}
+- name: RC_GATE_RESULTS_PREFIX
+  value: {{ .Values.rcGate.resultsPrefix | quote }}
+- name: RC_GATE_DATASET
+  value: {{ .Values.rcGate.dataset | quote }}
+- name: RC_GATE_FASTQS
+  value: {{ join "," .Values.rcGate.fastqs | quote }}
+- name: RC_GATE_TRUTH_FILE
+  value: {{ .Values.rcGate.truthFile | quote }}
+- name: RC_GATE_SRM_VERSION
+  value: {{ .Values.rcGate.srmVersion | toString | quote }}
+- name: RC_GATE_OWNER_EMAIL
+  value: {{ .Values.rcGate.ownerEmail | default "" | toString | trim | quote }}
+- name: RC_GATE_TIMEOUT_HOURS
+  value: {{ .Values.rcGate.timeoutHours | toString | quote }}
 {{- end -}}
 
 {{/*

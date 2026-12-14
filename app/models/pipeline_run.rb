@@ -277,6 +277,8 @@ class PipelineRun < ApplicationRecord
   # Triggers a run for new samples by defining output states and run stages configurations.
   # *Exception* for cloned pipeline runs that already have results and finalized status
   after_create :create_output_states, :create_run_stages, unless: :results_finalized?
+  # Release-candidate benchmark gate: advance it as soon as its pipeline run finishes (RcGateTickJob).
+  after_commit :tick_rc_gate, on: :update, if: :rc_gate_tick_due?
   before_destroy :cleanup_relations
   before_destroy :cleanup_s3
 
@@ -2353,6 +2355,19 @@ class PipelineRun < ApplicationRecord
   end
 
   private
+
+  # The gate needs the run finished: results finalized and CHECKED, or failed. Checked only when
+  # job_status or results_finalized just changed, and only where the rc-gate is enabled.
+  def rc_gate_tick_due?
+    return false unless RcGateTickJob.enabled?
+    return false unless saved_change_to_job_status? || saved_change_to_results_finalized?
+
+    ready_for_cache? || failed?.present?
+  end
+
+  def tick_rc_gate
+    RcGateTickJob.enqueue_for(sample)
+  end
 
   def cleanup_relations
     TaxonByterange.where(pipeline_run_id: id).delete_all
