@@ -152,7 +152,7 @@
     "memoize-one": "^5.2.1",
     "mini-css-extract-plugin": "^2.9.2",
     "ml-matrix": "^6.8.0",
-    "moment": "^2.29.4",
+    "moment": "^2.31.0",
     "nanoid": "^3.1.31",
     "number-abbreviate": "^2.0.0",
     "papaparse": "^5.3.1",
