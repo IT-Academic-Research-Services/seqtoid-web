@@ -1,0 +1,15 @@
+ACTION REQUIRED -- automatic re-screening has used its <%= @attempts %> fast attempts and Descartes
+Visual Compliance still could not screen this applicant. They have been blocked about 1.5 days with
+no Visual Compliance case, so no compliance officer can decide them yet.
+
+  Subject:      <%= @subject_ref %>
+<% if @hold_id.present? -%>
+  Hold ID:      <%= @hold_id %>
+<% end -%>
+  Attempts:     <%= @attempts %>
+
+The system keeps retrying once a day. Next steps:
+  1. Check the export-control screening integration (vendor connectivity, credentials, timeouts).
+  2. If the vendor path is healthy, re-screen the applicant by hand.
+
+Note: identifiers only -- no screened-party PII is included in this email.

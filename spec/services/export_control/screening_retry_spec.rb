@@ -93,10 +93,14 @@ RSpec.describe ExportControl::ScreeningRetry do
       errored_signup(attempts: described_class::MAX_ATTEMPTS - 1)
       allow(svc).to receive(:screen_if_enabled).and_return(outcome(:error))
       allow(ExportControl::ScreeningAudit).to receive(:report_failure)
+      allow(ExportControl::ComplianceNotifier).to receive(:notify_retry_exhausted)
+      error_hold = Hold.active.find_by(subject_ref: 'Signup:abc', reason: Hold::REASON_SCREENING_ERROR)
 
       described_class.run
       expect(ExportControl::ScreeningAudit).to have_received(:report_failure)
         .with('screen.retry_exhausted', subject_ref: 'Signup:abc', attempts: described_class::MAX_ATTEMPTS)
+      expect(ExportControl::ComplianceNotifier).to have_received(:notify_retry_exhausted)
+        .with(subject_ref: 'Signup:abc', attempts: described_class::MAX_ATTEMPTS, hold_id: error_hold.id).once
       expect(described_class.due_signups(1.hour.from_now)).to be_empty # next try is a day out
       expect(described_class.due_signups(25.hours.from_now).map(&:subject_ref)).to eq(['Signup:abc'])
     end
@@ -105,6 +109,7 @@ RSpec.describe ExportControl::ScreeningRetry do
       errored_signup(attempts: described_class::MAX_ATTEMPTS, last: 25.hours.ago)
       allow(svc).to receive(:screen_if_enabled).and_return(outcome(:error))
       expect(ExportControl::ScreeningAudit).not_to receive(:report_failure)
+      expect(ExportControl::ComplianceNotifier).not_to receive(:notify_retry_exhausted)
 
       expect(described_class.run).to eq(1)
     end

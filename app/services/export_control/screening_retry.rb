@@ -76,13 +76,18 @@ module ExportControl
     end
 
     # After the last fast attempt, if Visual Compliance still could not screen the applicant, alert once
-    # (the daily retries after that do not alert again).
+    # (log + compliance email; the daily retries after that do not alert again).
     def alert_if_exhausted(signup)
       return unless signup.screen_attempts == MAX_ATTEMPTS
-      return unless Hold.active.exists?(subject_ref: signup.subject_ref, reason: Hold::REASON_SCREENING_ERROR)
+
+      hold = Hold.active.where(subject_ref: signup.subject_ref, reason: Hold::REASON_SCREENING_ERROR).order(:id).last
+      return unless hold
 
       ExportControl::ScreeningAudit.report_failure(
         'screen.retry_exhausted', subject_ref: signup.subject_ref, attempts: signup.screen_attempts
+      )
+      ExportControl::ComplianceNotifier.notify_retry_exhausted(
+        subject_ref: signup.subject_ref, attempts: signup.screen_attempts, hold_id: hold.id
       )
     end
   end
