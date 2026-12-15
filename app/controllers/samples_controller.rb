@@ -10,6 +10,7 @@ class SamplesController < ApplicationController
   include ReportsHelper
   include ParameterSanitization
   include OtelActionLogging
+  include DbReaderActions
 
   # CZID-472: per-user action log for support triage (identifiers only, no PII).
   log_user_actions :bulk_upload_with_metadata, action: "sample.bulk_upload",
@@ -75,6 +76,8 @@ class SamplesController < ApplicationController
   end
 
   around_action :instrument_with_timer
+  # Heavy read-only Discovery aggregates run on the DB reader when one is configured (see DbReaderActions).
+  read_from_replica only: [:dimensions, :stats]
 
   MAX_PAGE_SIZE_V2 = 100
   MAX_BINS = 34

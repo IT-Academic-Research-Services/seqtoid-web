@@ -64,33 +64,8 @@ spec:
               args:
                 {{- toYaml .Values.rcGate.command | nindent 16 }}
               env:
+                {{- /* commonEnv carries the RC_GATE_* settings (seqtoid-web.rcGateEnv) while rcGate.enabled */}}
                 {{- include "seqtoid-web.commonEnv" . | nindent 16 }}
-                {{- with $pin.kind }}
-                - name: DEV_PIN_KIND
-                  value: {{ . | quote }}
-                {{- end }}
-                {{- with $pin.rc }}
-                - name: DEV_PIN_RC
-                  value: {{ . | quote }}
-                {{- end }}
-                - name: RC_GATE_KEY_BY
-                  value: {{ .Values.rcGate.keyBy | default "pin" | quote }}
-                - name: RC_GATE_IMAGE_TAG
-                  value: {{ .Values.image.tag | toString | quote }}
-                - name: RC_GATE_RESULTS_PREFIX
-                  value: {{ .Values.rcGate.resultsPrefix | quote }}
-                - name: RC_GATE_DATASET
-                  value: {{ .Values.rcGate.dataset | quote }}
-                - name: RC_GATE_FASTQS
-                  value: {{ join "," .Values.rcGate.fastqs | quote }}
-                - name: RC_GATE_TRUTH_FILE
-                  value: {{ .Values.rcGate.truthFile | quote }}
-                - name: RC_GATE_SRM_VERSION
-                  value: {{ .Values.rcGate.srmVersion | toString | quote }}
-                - name: RC_GATE_OWNER_EMAIL
-                  value: {{ $ownerEmail | quote }}
-                - name: RC_GATE_TIMEOUT_HOURS
-                  value: {{ .Values.rcGate.timeoutHours | toString | quote }}
               resources:
                 {{- toYaml .Values.rcGate.resources | nindent 16 }}
 {{- end }}

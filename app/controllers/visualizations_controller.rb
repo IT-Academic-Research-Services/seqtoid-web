@@ -2,6 +2,10 @@ class VisualizationsController < ApplicationController
   include ReportHelper
   include HeatmapHelper
   include ParameterSanitization
+  include DbReaderActions
+
+  # Heavy read-only Discovery aggregates run on the DB reader when one is configured (see DbReaderActions).
+  read_from_replica only: [:index]
 
   # This action takes up to 10s for 50 samples so we cache it.
   caches_action(

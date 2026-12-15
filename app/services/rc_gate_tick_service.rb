@@ -53,7 +53,7 @@ class RcGateTickService
     @now = now.utc
   end
 
-  # Returns the state written (or :not_pinned / :already_terminal).
+  # Returns the state written (or :not_pinned / :already_terminal / :locked).
   def call
     # Written verbatim as "rc": CI treats a result whose rc differs from the key it expects as stale.
     @rc = gate_key
@@ -61,17 +61,15 @@ class RcGateTickService
     raise ArgumentError, "rc-gate key '#{@rc}' is not a valid RC id or image tag" unless @rc.match?(RC_ID_FORMAT)
 
     @bucket, @key = results_location
-    previous = read_result
-    return :already_terminal if previous && TERMINAL_STATES.include?(previous["state"])
+    # The scheduled CronJob tick and the event-driven RcGateTickJob can fire together; only one may
+    # advance a gate at a time, or both could create the benchmark run.
+    return :locked unless acquire_lock
 
-    @result = base_result(previous)
-    advance
-    write_result
-    @result["state"]
-  rescue GateError => e
-    fail_with(e.message)
-    write_result
-    "failed"
+    begin
+      tick
+    ensure
+      release_lock
+    end
   end
 
   # sha256 over the run's taxon report rows, sorted canonically so row order never matters.
@@ -87,6 +85,45 @@ class RcGateTickService
   private
 
   KEY_MODES = ["pin", "image"].freeze
+  # Longer than a tick ever takes (~15s measured); a crashed tick's lock simply expires.
+  LOCK_TTL_SECONDS = 300
+
+  def tick
+    previous = read_result
+    return :already_terminal if previous && TERMINAL_STATES.include?(previous["state"])
+
+    @result = base_result(previous)
+    advance
+    write_result
+    @result["state"]
+  rescue GateError => e
+    fail_with(e.message)
+    write_result
+    "failed"
+  end
+
+  def lock_key
+    "rc_gate_tick:#{@rc}"
+  end
+
+  # Redis unavailable -> tick unlocked rather than not at all (the CronJob alone cannot race itself:
+  # concurrencyPolicy Forbid).
+  def acquire_lock
+    @lock_token = SecureRandom.hex(8)
+    Resque.redis.set(lock_key, @lock_token, nx: true, ex: LOCK_TTL_SECONDS) ? true : false
+  rescue Redis::BaseError => e
+    Rails.logger.warn("[RcGateTickService] lock unavailable, ticking unlocked: #{e.class}")
+    @lock_token = nil
+    true
+  end
+
+  def release_lock
+    return if @lock_token.nil?
+
+    Resque.redis.del(lock_key) if Resque.redis.get(lock_key) == @lock_token
+  rescue Redis::BaseError
+    nil # it expires on its own
+  end
 
   def gate_key
     mode = @env["RC_GATE_KEY_BY"].presence || "pin"
