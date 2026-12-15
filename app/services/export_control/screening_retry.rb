@@ -11,9 +11,11 @@
 #   - Descartes clean      -> approved callback (account provisioned), signup resolved, error hold released.
 #   - Descartes match      -> screening_hit hold for an officer; the error hold is superseded.
 #   - another error        -> stays held (same error hold); the next attempt waits longer.
-# Backoff: 15m, 30m, 1h, 2h, 4h, then every 6h, for MAX_ATTEMPTS attempts (~1.5 days). When the last
-# attempt still errors it alerts once (screen.retry_exhausted) and stops; the operator backstop is
-# `rake export_control:release_error_holds`. Never makes a decision itself: every outcome is Descartes'.
+# Backoff: 15m, 30m, 1h, 2h, 4h, then every 6h, for MAX_ATTEMPTS attempts (~1.5 days). When the last of
+# those still errors it alerts once (screen.retry_exhausted) and then KEEPS retrying once a day: it never
+# gives up, because a signup that stops retrying sits held with no VC case and no officer can ever decide
+# it (2026-12-15: two applicants sat 12 and 63 days that way). Never makes a decision itself: every
+# outcome is Descartes'.
 module ExportControl
   module ScreeningRetry
     module_function
@@ -21,6 +23,8 @@ module ExportControl
     MAX_ATTEMPTS = 10
     BASE_DELAY = 15.minutes
     MAX_DELAY = 6.hours
+    # After MAX_ATTEMPTS the signup is retried once a day, indefinitely.
+    EXHAUSTED_DELAY = 24.hours
 
     # Retry every due signup. Returns the number re-screened. Never raises (it runs ahead of the verdict
     # poll), but a sweep failure alerts.
@@ -31,14 +35,14 @@ module ExportControl
       0
     end
 
-    # Pending signups with an active fail-closed error hold, a stored screened party, attempts left, and
-    # the backoff for their next attempt elapsed.
+    # Pending signups with an active fail-closed error hold, a stored screened party, and the backoff for
+    # their next attempt elapsed.
     def due_signups(now)
       refs = Hold.active.where(reason: Hold::REASON_SCREENING_ERROR)
                  .where('subject_ref LIKE ?', 'Signup:%').distinct.pluck(:subject_ref)
       return [] if refs.empty?
 
-      PendingSignup.pending.where(subject_ref: refs).where('screen_attempts < ?', MAX_ATTEMPTS)
+      PendingSignup.pending.where(subject_ref: refs)
                    .order(:id).select { |signup| signup.subject_payload.present? && due?(signup, now) }
     end
 
@@ -47,8 +51,11 @@ module ExportControl
       now >= last + delay_for(signup.screen_attempts)
     end
 
-    # Delay before attempt n+1, given n attempts already made: 15m, 30m, 1h, 2h, 4h, 6h, 6h, ...
+    # Delay before attempt n+1, given n attempts already made: 15m, 30m, 1h, 2h, 4h, 6h, 6h, ... and once
+    # MAX_ATTEMPTS are spent, 24h.
     def delay_for(attempts)
+      return EXHAUSTED_DELAY if attempts >= MAX_ATTEMPTS
+
       [BASE_DELAY * (2**attempts), MAX_DELAY].min
     end
 
@@ -68,10 +75,10 @@ module ExportControl
       false
     end
 
-    # After the last allowed attempt, if Visual Compliance still could not screen the applicant, alert once
-    # (later runs skip the signup because it has no attempts left).
+    # After the last fast attempt, if Visual Compliance still could not screen the applicant, alert once
+    # (the daily retries after that do not alert again).
     def alert_if_exhausted(signup)
-      return if signup.screen_attempts < MAX_ATTEMPTS
+      return unless signup.screen_attempts == MAX_ATTEMPTS
       return unless Hold.active.exists?(subject_ref: signup.subject_ref, reason: Hold::REASON_SCREENING_ERROR)
 
       ExportControl::ScreeningAudit.report_failure(

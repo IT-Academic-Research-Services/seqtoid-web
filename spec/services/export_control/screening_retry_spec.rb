@@ -27,18 +27,28 @@ RSpec.describe ExportControl::ScreeningRetry do
     it 'backs off 15m, 30m, 1h, 2h, 4h, then caps at 6h' do
       expect((0..6).map { |n| described_class.delay_for(n) / 60 }).to eq([15, 30, 60, 120, 240, 360, 360])
     end
+
+    it 'retries once a day after the fast attempts are spent, without end' do
+      max = described_class::MAX_ATTEMPTS
+      expect([max, max + 1, max + 50].map { |n| described_class.delay_for(n) }).to all(eq(24.hours))
+    end
   end
 
   describe '.due_signups' do
-    it 'picks a pending signup with an active error hold, a stored subject, attempts left and backoff elapsed' do
+    it 'picks a pending signup with an active error hold, a stored subject and backoff elapsed' do
       due = errored_signup
       errored_signup('Signup:recent', last: 1.minute.ago)
       errored_signup('Signup:no-subject', subject: nil)
-      errored_signup('Signup:spent', attempts: described_class::MAX_ATTEMPTS)
+      errored_signup('Signup:spent-today', attempts: described_class::MAX_ATTEMPTS, last: 1.hour.ago)
       create(:pending_signup, subject_ref: 'Signup:no-hold', subject_payload: JSON.dump(subject_hash))
       create(:hold, :error, subject_ref: 'User:7') # not a signup
 
       expect(described_class.due_signups(Time.current)).to eq([due])
+    end
+
+    it 'keeps picking a signup whose fast attempts are spent once a day has passed (never strands it)' do
+      spent = errored_signup('Signup:spent', attempts: described_class::MAX_ATTEMPTS + 3, last: 25.hours.ago)
+      expect(described_class.due_signups(Time.current)).to eq([spent])
     end
   end
 
@@ -87,7 +97,16 @@ RSpec.describe ExportControl::ScreeningRetry do
       described_class.run
       expect(ExportControl::ScreeningAudit).to have_received(:report_failure)
         .with('screen.retry_exhausted', subject_ref: 'Signup:abc', attempts: described_class::MAX_ATTEMPTS)
-      expect(described_class.due_signups(1.week.from_now)).to be_empty # no further attempts
+      expect(described_class.due_signups(1.hour.from_now)).to be_empty # next try is a day out
+      expect(described_class.due_signups(25.hours.from_now).map(&:subject_ref)).to eq(['Signup:abc'])
+    end
+
+    it 'does not alert again on the daily retries after exhaustion' do
+      errored_signup(attempts: described_class::MAX_ATTEMPTS, last: 25.hours.ago)
+      allow(svc).to receive(:screen_if_enabled).and_return(outcome(:error))
+      expect(ExportControl::ScreeningAudit).not_to receive(:report_failure)
+
+      expect(described_class.run).to eq(1)
     end
 
     it 'does not alert when the last attempt got through' do
