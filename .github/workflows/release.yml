@@ -2,11 +2,14 @@ name: release
 
 # HOW TO USE (Actions -> release -> Run workflow; pick an `operation`):
 #   ship         promote to `target` (staging | env-prod). Needs `reason`. Waits for the target's
-#                GitHub Environment approval. A hotfix/* build also needs `ticket`: with it the rc
-#                and prod-calendar gates are skipped and recorded. Everything below this block
-#                describes ship.
+#                GitHub Environment approval. For env-prod anyone starts it and a SECOND person
+#                approves it (`prod`); that approval is the RC's sign-off when nobody signed it off
+#                ahead of time. A hotfix/* build also needs `ticket`: with it the rc and
+#                prod-calendar gates are skipped and recorded. `break_glass` + `ticket` lets a
+#                failing rc/calendar gate pass as a recorded WARN; its approver is the same
+#                environment approval (no laptop needed). Everything below this block describes ship.
 #   cut-rc       cut a release candidate from what dev runs (`rc` = optional id). Pins dev to it.
-#   rc-signoff   sign off RC `rc` as you (--by <you>).
+#   rc-signoff   optional: sign off RC `rc` as you ahead of time (the env-prod approval does it otherwise).
 #   rc-reject    reject RC `rc`; needs `reason`.
 #   lease-take   hold dev on build `tag` (sha-<commit>) for `hours` (max 8); needs `ticket`.
 #   lease-renew  extend your lease by `hours` from now.
@@ -88,9 +91,13 @@ on:
         options: ["1", "2", "3", "4", "5", "6", "7", "8"]
         default: "4"
       ticket:
-        description: "lease-take: the ticket you are testing (required). ship: the ticket for a hotfix/* build (required for one)"
+        description: "lease-take: the ticket you are testing (required). ship: the ticket for a hotfix/* build or for break_glass (required for either)"
         required: false
         default: ""
+      break_glass:
+        description: "ship: let a failing rc/calendar gate pass as a recorded WARN (e.g. a same-day env-prod release). Needs `ticket`; the approver is whoever approves the environment"
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -121,6 +128,7 @@ jobs:
       IN_ALLOW_OLDER: ${{ inputs.allow_older }}
       IN_REASON: ${{ inputs.reason }}
       IN_TICKET: ${{ inputs.ticket }}
+      IN_BREAK_GLASS: ${{ inputs.break_glass }}
     steps:
       - name: Require a reason
         if: ${{ github.event_name == 'workflow_dispatch' }}
@@ -200,6 +208,11 @@ jobs:
             [[ "${IN_TICKET}" =~ ^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,199}$ ]] || { echo "::error::ticket must look like SMP-1234 or a URL"; exit 1; }
             sel+=(--ticket "${IN_TICKET}")
           fi
+          # Break-glass: the approver is whoever approves the ship job's environment (checked at ship).
+          if [ "${IN_BREAK_GLASS}" = "true" ]; then
+            [ -n "${IN_TICKET}" ] || { echo "::error::break_glass needs a ticket"; exit 1; }
+            sel+=(--break-glass)
+          fi
           _gitops/bin/release preflight --to "$TARGET" "${sel[@]+"${sel[@]}"}" --checks ci > preflight.txt || status=$?
           cat preflight.txt
           {
@@ -226,11 +239,15 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      # Read who approved this run's environment (the second person; see "Who approved").
+      actions: read
     env:
       AWS_REGION: us-west-2
       TARGET: ${{ inputs.target }}
       ALLOW_OLDER: ${{ inputs.allow_older }}
       IN_TICKET: ${{ inputs.ticket }}
+      IN_BREAK_GLASS: ${{ inputs.break_glass }}
+      GH_ENVIRONMENT: ${{ needs.plan.outputs.gh_environment }}
       DIGEST: ${{ needs.plan.outputs.digest }}
       SHA_TAG: ${{ needs.plan.outputs.tag }}
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
@@ -320,11 +337,27 @@ jobs:
           echo "::add-mask::$pw"
           echo "SRC_ECR_PASSWORD=$pw" >> "$GITHUB_ENV"
 
+      - name: Who approved
+        id: approver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The person who approved this run's GitHub Environment. For env-prod that is a second
+          # person (the environment forbids self-review); ship records them as the RC sign-off and,
+          # with break_glass, as the break-glass approver.
+          who="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" \
+                 --jq "[.[] | select(.state == \"approved\") | select(any(.environments[]; .name == \"${GH_ENVIRONMENT}\"))] | last | .user.login // empty")"
+          [[ -z "$who" || "$who" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ ]] || { echo "::error::unexpected approver login '$who'"; exit 1; }
+          echo "approved by: ${who:-nobody recorded}"
+          echo "login=$who" >> "$GITHUB_OUTPUT"
+
       - name: Ship (copy by digest + values PR)
         id: ship
         env:
           GH_TOKEN: ${{ steps.app_token.outputs.token }}
           REASON: ${{ inputs.reason }}
+          APPROVER: ${{ steps.approver.outputs.login }}
         run: |
           set -euo pipefail
           command -v skopeo >/dev/null 2>&1 || { sudo apt-get update -y && sudo apt-get install -y skopeo; }
@@ -335,6 +368,13 @@ jobs:
           if [ -n "${IN_TICKET}" ]; then
             [[ "${IN_TICKET}" =~ ^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,199}$ ]] || { echo "::error::ticket must look like SMP-1234 or a URL"; exit 1; }
             extra+=(--ticket "${IN_TICKET}")
+          fi
+          if [ -n "${APPROVER}" ]; then extra+=(--approved-by "${APPROVER}"); fi
+          if [ "${IN_BREAK_GLASS}" = "true" ]; then
+            if [ -z "${IN_TICKET}" ] || [ -z "${APPROVER}" ]; then
+              echo "::error::break_glass needs a ticket and an environment approval"; exit 1
+            fi
+            extra+=(--break-glass)
           fi
           _gitops/bin/release ship --to "$TARGET" --digest "$DIGEST" --tag "$SHA_TAG" "${extra[@]+"${extra[@]}"}" --reason "$REASON" --json > ship.json
           pr="$(jq -r '.pr.url // empty' ship.json)"
