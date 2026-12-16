@@ -7,7 +7,9 @@ name: release
 #                ahead of time. A hotfix/* build also needs `ticket`: with it the rc and
 #                prod-calendar gates are skipped and recorded. `break_glass` + `ticket` lets a
 #                failing rc/calendar gate pass as a recorded WARN; its approver is the same
-#                environment approval (no laptop needed). Everything below this block describes ship.
+#                environment approval (no laptop needed). If no second person is available, an
+#                admin may BYPASS the gate: it counts only with break_glass + ticket and is recorded
+#                as an ADMIN BYPASS. Everything below this block describes ship.
 #   cut-rc       cut a release candidate from what dev runs (`rc` = optional id). Pins dev to it.
 #   rc-signoff   optional: sign off RC `rc` as you ahead of time (the env-prod approval does it otherwise).
 #   rc-reject    reject RC `rc`; needs `reason`.
@@ -345,12 +347,20 @@ jobs:
           set -euo pipefail
           # The person who approved this run's GitHub Environment. For env-prod that is a second
           # person (the environment forbids self-review); ship records them as the RC sign-off and,
-          # with break_glass, as the break-glass approver.
-          who="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" \
-                 --jq "[.[] | select(.state == \"approved\") | select(any(.environments[]; .name == \"${GH_ENVIRONMENT}\"))] | last | .user.login // empty")"
+          # with break_glass, as the break-glass approver. If nobody approved it but an admin
+          # BYPASSED the gate (GitHub records that review as state "skipped"), that admin is passed
+          # with --admin-bypass: ship accepts it only as break_glass + ticket and records it as such.
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" > approvals.json
+          pick() { jq -r --arg env "$GH_ENVIRONMENT" --arg st "$1" \
+                     '[.[] | select(.state == $st) | select(any(.environments[]; .name == $env))] | last | .user.login // empty' approvals.json; }
+          who="$(pick approved)"; bypass=false
+          if [ -z "$who" ]; then who="$(pick skipped)"; [ -n "$who" ] && bypass=true; fi
           [[ -z "$who" || "$who" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ ]] || { echo "::error::unexpected approver login '$who'"; exit 1; }
-          echo "approved by: ${who:-nobody recorded}"
-          echo "login=$who" >> "$GITHUB_OUTPUT"
+          if [ "$bypass" = true ]; then
+            echo "::warning::the ${GH_ENVIRONMENT} gate was cleared by an ADMIN BYPASS (${who}), not a second person's approval"
+          fi
+          echo "approved by: ${who:-nobody recorded} (admin bypass: ${bypass})"
+          { echo "login=$who"; echo "bypass=$bypass"; } >> "$GITHUB_OUTPUT"
 
       - name: Ship (copy by digest + values PR)
         id: ship
@@ -358,6 +368,7 @@ jobs:
           GH_TOKEN: ${{ steps.app_token.outputs.token }}
           REASON: ${{ inputs.reason }}
           APPROVER: ${{ steps.approver.outputs.login }}
+          ADMIN_BYPASS: ${{ steps.approver.outputs.bypass }}
         run: |
           set -euo pipefail
           command -v skopeo >/dev/null 2>&1 || { sudo apt-get update -y && sudo apt-get install -y skopeo; }
@@ -375,6 +386,12 @@ jobs:
               echo "::error::break_glass needs a ticket and an environment approval"; exit 1
             fi
             extra+=(--break-glass)
+          fi
+          if [ "${ADMIN_BYPASS}" = "true" ]; then
+            if [ "${IN_BREAK_GLASS}" != "true" ]; then
+              echo "::error::the gate was cleared by an admin bypass; that counts only with break_glass + ticket"; exit 1
+            fi
+            extra+=(--admin-bypass)
           fi
           _gitops/bin/release ship --to "$TARGET" --digest "$DIGEST" --tag "$SHA_TAG" "${extra[@]+"${extra[@]}"}" --reason "$REASON" --json > ship.json
           pr="$(jq -r '.pr.url // empty' ship.json)"
