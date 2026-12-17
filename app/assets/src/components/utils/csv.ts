@@ -7,8 +7,6 @@ import {
   getOr,
   has,
   isEmpty,
-  isNumber,
-  isString,
   map,
   snakeCase,
 } from "lodash/fp";
@@ -91,12 +89,12 @@ const escapeFormulae = (datum: string) => {
   return datum.replace(/^[=+\-@]/g, "");
 };
 
-export const sanitizeCSVRow = (row: string[]) => {
+export const sanitizeCSVRow = (row: (string | number)[]) => {
   if (!isEmpty(row)) {
     return row.map(val => {
-      if (isNumber(val)) {
+      if (typeof val === "number") {
         return val;
-      } else if (isString(val)) {
+      } else if (typeof val === "string") {
         return escapeFormulae(val);
       } else {
         return "";
@@ -285,19 +283,24 @@ export const computeAmrReportTableValuesForCSV = ({
   const rowKeys = map(camelCase, csvHeaders);
 
   forEach((row: AmrResult) => {
-    const values = rowKeys.map((key, index) => {
+    const values = rowKeys.map(key => {
       const value = row[key as keyof AmrResult];
-      const column = csvHeaders[index];
-      if (
-        (column === "rpm" || column === "dpm") &&
-        typeof value === "number" &&
-        Number.isInteger(value)
-      ) {
-        return `${value}.0`;
-      }
-      return value == null ? "" : String(value);
+      return value == null ? "" : value;
     });
-    csvRows.push(sanitizeCSVRow(values) ?? []);
+    const sanitizedValues = sanitizeCSVRow(values) ?? [];
+    csvRows.push(
+      sanitizedValues.map((value, index) => {
+        const column = csvHeaders[index];
+        if (
+          (column === "rpm" || column === "dpm") &&
+          typeof value === "number" &&
+          Number.isInteger(value)
+        ) {
+          return value.toFixed(1);
+        }
+        return String(value);
+      }),
+    );
   }, Object.values(displayedRows));
 
   const activeFiltersRow = generateCSVRowForActiveFilters(activeFilters);

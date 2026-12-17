@@ -119,6 +119,18 @@ describe("computeAmrReportTableValuesForCSV", () => {
     expect(rows[0][15]).toBe("0.0");
   });
 
+  it("preserves negative numeric rPM and dPM values", () => {
+    const [, rows] = computeAmrReportTableValuesForCSV({
+      activeFilters: null,
+      displayedRows: {
+        "1": amrRow({ rpm: -1, dpm: -2 }) as $TSFixMe,
+      },
+    });
+
+    expect(rows[0][12]).toBe("-1.0");
+    expect(rows[0][15]).toBe("-2.0");
+  });
+
   it("strips leading formula characters from cell values (CSV injection defense)", () => {
     const [, rows] = computeAmrReportTableValuesForCSV({
       activeFilters: null,
