@@ -1,5 +1,6 @@
 import {
   at,
+  camelCase,
   find,
   flatten,
   forEach,
@@ -282,11 +283,12 @@ export const computeAmrReportTableValuesForCSV = ({
 }) => {
   const csvRows = [];
   const csvHeaders = AMR_CSV_COLUMN_HEADERS;
+  const rowKeys = map(camelCase, csvHeaders);
 
   forEach((row: AmrResult) => {
     // eslint-disable-next-line @typescript-eslint/ban-ts-comment
     // @ts-ignore-next-line - running into a lodash type error with `at`
-    csvRows.push(sanitizeCSVRow(at(csvHeaders, row)).join());
+    csvRows.push(sanitizeCSVRow(at(rowKeys, row)).join());
   }, Object.values(displayedRows));
 
   const activeFiltersRow = generateCSVRowForActiveFilters(activeFilters);

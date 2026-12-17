@@ -75,31 +75,25 @@ describe("computeAmrReportTableValuesForCSV", () => {
     // Plural "Filters" is used for 0, singular only for exactly 1.
     expect(filterStatement).toBe("# 0 Filters Applied:");
     expect(rows).toHaveLength(1);
-    // NOTE (observed behaviour, not an endorsement): the headers are snakeCase'd
-    // ColumnIds but AmrResult rows are keyed in camelCase, so `at()` only
-    // resolves the single-word columns. Multi-word columns (drug_class,
-    // contig_species, ...) resolve to undefined and sanitizeCSVRow turns those
-    // into empty cells. Pinning this so a fix to the key mapping is a visible,
-    // deliberate test change rather than a silent one.
     expect(rows[0]).toBe(
       [
         "aadA",
-        "",
-        "",
-        "",
+        "aminoglycoside",
+        "Aminoglycoside",
+        "ANT",
         "inactivation",
         "protein",
         "2",
         "Perfect",
-        "",
-        "",
-        "",
+        "100",
+        "99.9",
+        "E. coli",
         "30",
         "12.5",
-        "",
-        "",
+        "88",
+        "4",
         "1.5",
-        "",
+        "E. coli",
       ].join(),
     );
   });
