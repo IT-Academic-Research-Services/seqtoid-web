@@ -1,5 +1,4 @@
 import {
-  at,
   camelCase,
   find,
   flatten,
@@ -286,7 +285,8 @@ export const computeAmrReportTableValuesForCSV = ({
   const rowKeys = map(camelCase, csvHeaders);
 
   forEach((row: AmrResult) => {
-    const values = at(rowKeys, row).map((value, index) => {
+    const values = rowKeys.map((key, index) => {
+      const value = row[key as keyof AmrResult];
       const column = csvHeaders[index];
       if (
         (column === "rpm" || column === "dpm") &&
@@ -295,10 +295,8 @@ export const computeAmrReportTableValuesForCSV = ({
       ) {
         return `${value}.0`;
       }
-      return value;
+      return value == null ? "" : String(value);
     });
-    // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-    // @ts-ignore-next-line - running into a lodash type error with `at`
     csvRows.push(sanitizeCSVRow(values).join());
   }, Object.values(displayedRows));
 
