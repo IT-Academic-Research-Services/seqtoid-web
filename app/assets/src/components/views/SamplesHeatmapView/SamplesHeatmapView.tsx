@@ -669,7 +669,6 @@ class SamplesHeatmapViewCC extends React.Component<
         : `${numberOfFilters} Filter${numberOfFilters > 1 ? "s" : ""} Applied:`;
     // Insert filterStatement after Metric and Background
     filterRow.splice(2, 0, filterStatement);
-    // @ts-expect-error CZID-8698 expect strictNullCheck error: error TS2532
     return [sanitizeCSVRow(filterRow).join()];
   };
 
