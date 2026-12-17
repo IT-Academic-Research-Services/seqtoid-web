@@ -88,6 +88,36 @@ RSpec.describe ExportControl::ComplianceNotifier do
     end
   end
 
+  describe '.notify_retry_exhausted' do
+    it 'sends nothing when no recipient is configured' do
+      configure_recipient("")
+      expect(ComplianceMailer).not_to receive(:screening_retry_exhausted)
+      expect { described_class.notify_retry_exhausted(subject_ref: "Signup:abc", attempts: 10, hold_id: 3) }
+        .not_to raise_error
+    end
+
+    it 'enqueues the exhausted email with identifiers only' do
+      configure_recipient("compliance@ucsf.edu")
+      allow(ComplianceMailer).to receive(:screening_retry_exhausted).and_return(mail)
+
+      described_class.notify_retry_exhausted(subject_ref: "Signup:abc", attempts: 10, hold_id: 3)
+
+      expect(ComplianceMailer).to have_received(:screening_retry_exhausted).with(
+        recipients: ["compliance@ucsf.edu"], hold_id: 3, subject_ref: "Signup:abc", attempts: 10
+      )
+      expect(mail).to have_received(:deliver_later)
+    end
+
+    it 'never raises when the mailer blows up' do
+      configure_recipient("compliance@ucsf.edu")
+      allow(ComplianceMailer).to receive(:screening_retry_exhausted).and_raise(StandardError, "smtp down")
+      allow(Rails.logger).to receive(:error)
+
+      expect { described_class.notify_retry_exhausted(subject_ref: "Signup:abc", attempts: 10) }.not_to raise_error
+      expect(Rails.logger).to have_received(:error).with(/compliance_notifier.*smtp down/)
+    end
+  end
+
   describe 'Hold after_create_commit wiring' do
     it 'invokes the notifier when a hold is committed' do
       configure_recipient("compliance@ucsf.edu")

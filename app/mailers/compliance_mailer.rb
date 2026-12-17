@@ -25,4 +25,14 @@ class ComplianceMailer < ApplicationMailer
     @trace_id = trace_id
     mail(to: recipients, subject: "[Export Control][ACTION] Screening fail-closed error -- vendor path may be down (hold ##{hold_id})")
   end
+
+  # The automatic re-screen (ScreeningRetry) used up its fast attempts and Visual Compliance still could
+  # not screen the applicant. It keeps retrying daily, but the applicant has already been blocked ~1.5
+  # days with no VC case, so a human should check the vendor path now. Sent once per signup.
+  def screening_retry_exhausted(recipients:, hold_id:, subject_ref:, attempts:)
+    @hold_id = hold_id
+    @subject_ref = subject_ref
+    @attempts = attempts
+    mail(to: recipients, subject: "[Export Control][ACTION] Screening retries exhausted -- applicant still unscreened (#{subject_ref})")
+  end
 end

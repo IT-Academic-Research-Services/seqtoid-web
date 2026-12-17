@@ -26,9 +26,14 @@ module ExportControl
       # Required __type marker on the request envelope (the RPSService URL namespace).
       REQUEST_TYPE = 'searchrequest:http://eim.visualcompliance.com/RPSService/2016/11'
 
-      # Bounded timeouts -- a hung vendor must never wedge a request thread (see HttpResilience).
+      # Bounded timeouts -- a hung vendor must never wedge a thread (see HttpResilience).
+      # READ_TIMEOUT is sized for the screening worker (ProcessScreeningJob / ScreeningRetry), which is
+      # where every signup screen runs: Descartes takes 12-16s to answer a heavy name match (measured
+      # 2026-12-15 on two double-red applicants). The old 10s limit timed those out on EVERY attempt, so the
+      # applicant never reached Visual Compliance and sat on a screening_error hold. Override with
+      # DESCARTES_RPS_READ_TIMEOUT (seconds) if the vendor gets slower.
       OPEN_TIMEOUT = 4
-      READ_TIMEOUT = 10
+      READ_TIMEOUT = 60
 
       # Map the Descartes smaxalert LETTER onto our normalized alert_level (severity detail). RC / empty /
       # unknown fall through to nomatch -- the actual release/hold decision is transstatus-primary, and a
@@ -93,7 +98,7 @@ module ExportControl
         req = build_request(uri, subject, soptionalid)
 
         resp = HttpResilience.breaker(:descartes_rps).run do
-          HttpResilience.request(req, uri, open_timeout: OPEN_TIMEOUT, read_timeout: READ_TIMEOUT)
+          HttpResilience.request(req, uri, open_timeout: OPEN_TIMEOUT, read_timeout: read_timeout)
         end
         raise Error, "unexpected HTTP status #{resp.code}" unless resp.code.to_s == '200'
 
@@ -102,6 +107,12 @@ module ExportControl
         # SMP-1693: JSON::ParserError#message echoes a fragment of the (unparseable) response body,
         # which can carry the screened/matched party's name -- surface only the error class.
         raise Error, "malformed SearchEntity response (#{e.class})"
+      end
+
+      # Read timeout in seconds: DESCARTES_RPS_READ_TIMEOUT when it is a positive integer, else READ_TIMEOUT.
+      def read_timeout
+        override = Integer(ENV['DESCARTES_RPS_READ_TIMEOUT'].to_s, exception: false)
+        override&.positive? ? override : READ_TIMEOUT
       end
 
       private
