@@ -279,8 +279,8 @@ export const computeAmrReportTableValuesForCSV = ({
 }: {
   activeFilters: FiltersType | null;
   displayedRows: IdMap<AmrResult>;
-}) => {
-  const csvRows: string[] = [];
+}): [string[], string[][]] => {
+  const csvRows: string[][] = [];
   const csvHeaders = AMR_CSV_COLUMN_HEADERS;
   const rowKeys = map(camelCase, csvHeaders);
 
@@ -297,7 +297,7 @@ export const computeAmrReportTableValuesForCSV = ({
       }
       return value == null ? "" : String(value);
     });
-    csvRows.push(sanitizeCSVRow(values)?.join() ?? "");
+    csvRows.push(sanitizeCSVRow(values) ?? []);
   }, Object.values(displayedRows));
 
   const activeFiltersRow = generateCSVRowForActiveFilters(activeFilters);
