@@ -70,6 +70,25 @@ describe("utils/csv", () => {
     it("logs and returns an empty row for empty input", () => {
       expect(sanitizeCSVRow([])).toEqual([]);
     });
+
+    it("preserves finite decimal and scientific numeric strings, including negatives", () => {
+      expect(sanitizeCSVRow(["-1", "-1.5", "-1e3", "1.", ".5"])).toEqual([
+        "-1",
+        "-1.5",
+        "-1e3",
+        "1.",
+        ".5",
+      ]);
+    });
+
+    it("continues to strip formula-prefixed strings", () => {
+      expect(sanitizeCSVRow(["+1", "NaN", "Infinity", "   "])).toEqual([
+        "1",
+        "NaN",
+        "Infinity",
+        "   ",
+      ]);
+    });
   });
 
   describe("createCSVObjectURL", () => {

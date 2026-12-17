@@ -81,9 +81,17 @@ export const filterMngsReportCsvByTaxa = (
   ]);
 };
 
+const isNumericString = (datum: string) =>
+  /^-?(?:\d+\.?(?:\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(datum) &&
+  Number.isFinite(Number(datum));
+
 const escapeFormulae = (datum: string) => {
   // Defend against injection attacks, because Excel and LibreOffice will automatically parse =, +, -, or @ such cells as formulae.
   // Formulae Injection Attacks: https://www.contextis.com/en/blog/comma-separated-vulnerabilities
+
+  // Preserve numeric strings (including negative values), while stripping formula
+  // characters from text that is not numeric.
+  if (isNumericString(datum)) return datum;
 
   // Replace only replaces the first occurence. To replace all +, -, =, @, we use the global g flag for RegExp.
   return datum.replace(/^[=+\-@]/g, "");
@@ -293,9 +301,14 @@ export const computeAmrReportTableValuesForCSV = ({
         const column = csvHeaders[index];
         if (
           (column === "rpm" || column === "dpm") &&
-          Number.isInteger(value)
+          (typeof value === "number" ||
+            (typeof value === "string" && isNumericString(value)))
         ) {
-          return `${value}.0`;
+          const numericValue =
+            typeof value === "number" ? value : Number(value);
+          if (Number.isInteger(numericValue)) {
+            return `${numericValue}.0`;
+          }
         }
         return String(value ?? "");
       }),
