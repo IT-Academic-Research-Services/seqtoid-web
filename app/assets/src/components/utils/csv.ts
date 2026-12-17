@@ -89,22 +89,23 @@ const escapeFormulae = (datum: string) => {
   return datum.replace(/^[=+\-@]/g, "");
 };
 
-export const sanitizeCSVRow = (row: (string | number)[]) => {
-  if (!isEmpty(row)) {
-    return row.map(val => {
-      if (typeof val === "number") {
-        return val;
-      } else if (typeof val === "string") {
-        return escapeFormulae(val);
-      } else {
-        return "";
-      }
-    });
-  } else {
+export const sanitizeCSVRow = (row: (string | number)[]): (string | number)[] => {
+  if (isEmpty(row)) {
     logError({
       message: "CSV Util: Empty row provided into sanitizeCSVRow()",
     });
+    return [];
   }
+
+  return row.map(val => {
+    if (typeof val === "number") {
+      return val;
+    } else if (typeof val === "string") {
+      return escapeFormulae(val);
+    } else {
+      return "";
+    }
+  });
 };
 
 // "headers" (Array containing 1 comma delimited string) are the csv table headers and looks like:
@@ -244,7 +245,6 @@ export const createCSVRowForAppliedFilters = (
     `${numberOfFilters} Filter${numberOfFilters > 1 ? "s" : ""} Applied:`,
   );
 
-  // @ts-expect-error CZID-8698 expect strictNullCheck error: error TS2532
   return [sanitizeCSVRow(filterRow).join()];
 };
 
@@ -285,20 +285,19 @@ export const computeAmrReportTableValuesForCSV = ({
   forEach((row: AmrResult) => {
     const values = rowKeys.map(key => {
       const value = row[key as keyof AmrResult];
-      return value == null ? "" : value;
+      return value ?? "";
     });
-    const sanitizedValues = sanitizeCSVRow(values) ?? [];
+    const sanitizedValues = sanitizeCSVRow(values);
     csvRows.push(
       sanitizedValues.map((value, index) => {
         const column = csvHeaders[index];
         if (
           (column === "rpm" || column === "dpm") &&
-          typeof value === "number" &&
           Number.isInteger(value)
         ) {
-          return value.toFixed(1);
+          return `${value}.0`;
         }
-        return String(value);
+        return String(value ?? "");
       }),
     );
   }, Object.values(displayedRows));
@@ -317,7 +316,7 @@ const generateCSVRowForActiveFilters = (activeFilters: FiltersType | null) => {
   } Applied:`;
   const filterRow = [filterStatement];
 
-  if (!activeFilters) return [sanitizeCSVRow(filterRow)?.join()];
+  if (!activeFilters) return [sanitizeCSVRow(filterRow).join()];
   const values = Object.values(activeFilters);
   const thresholdFilters: string[] = [];
   let drugClassFilters = "";
@@ -345,7 +344,6 @@ const generateCSVRowForActiveFilters = (activeFilters: FiltersType | null) => {
     filterRow.push(`Drug Classes:, ${drugClassFilters}`);
   }
 
-  // @ts-expect-error CZID-8698 expect strictNullCheck error: error TS2532
   return [sanitizeCSVRow(filterRow).join()];
 };
 
@@ -376,7 +374,6 @@ export const computeMngsReportTableValuesForCSV = (
       // If value contains a comma, add double quotes around it to preserve the comma and prevent the creation of a new column.
       genusRow.push(val.includes(",") ? `"${val}"` : val);
     });
-    // @ts-expect-error CZID-8698 expect strictNullCheck error: error TS2532
     csvRows.push([sanitizeCSVRow(genusRow).join()]);
 
     if (has("filteredSpecies", datum)) {
@@ -389,7 +386,6 @@ export const computeMngsReportTableValuesForCSV = (
           // If value contains a comma, add double quotes around it to preserve the comma and prevent the creation of a new column.
           speciesRow.push(val.includes(",") ? `"${val}"` : val);
         });
-        // @ts-expect-error CZID-8698 expect strictNullCheck error: error TS2532
         csvRows.push([sanitizeCSVRow(speciesRow).join()]);
       });
     }
