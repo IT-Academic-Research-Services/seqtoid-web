@@ -109,6 +109,19 @@ describe("computeAmrReportTableValuesForCSV", () => {
     expect(rows[0]).toBe(["tetA", ...Array(16).fill("")].join());
   });
 
+  it("preserves one decimal place for whole-number rPM and dPM values", () => {
+    const [, rows] = computeAmrReportTableValuesForCSV({
+      activeFilters: null,
+      displayedRows: {
+        "1": amrRow({ rpm: 0, dpm: 0 }) as $TSFixMe,
+      },
+    });
+
+    const cells = (rows[0] as string).split(",");
+    expect(cells[12]).toBe("0.0");
+    expect(cells[15]).toBe("0.0");
+  });
+
   it("strips leading formula characters from cell values (CSV injection defense)", () => {
     const [, rows] = computeAmrReportTableValuesForCSV({
       activeFilters: null,

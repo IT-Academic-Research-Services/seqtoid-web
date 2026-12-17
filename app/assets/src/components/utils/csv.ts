@@ -286,9 +286,20 @@ export const computeAmrReportTableValuesForCSV = ({
   const rowKeys = map(camelCase, csvHeaders);
 
   forEach((row: AmrResult) => {
+    const values = at(rowKeys, row).map((value, index) => {
+      const column = csvHeaders[index];
+      if (
+        (column === "rpm" || column === "dpm") &&
+        typeof value === "number" &&
+        Number.isInteger(value)
+      ) {
+        return `${value}.0`;
+      }
+      return value;
+    });
     // eslint-disable-next-line @typescript-eslint/ban-ts-comment
     // @ts-ignore-next-line - running into a lodash type error with `at`
-    csvRows.push(sanitizeCSVRow(at(rowKeys, row)).join());
+    csvRows.push(sanitizeCSVRow(values).join());
   }, Object.values(displayedRows));
 
   const activeFiltersRow = generateCSVRowForActiveFilters(activeFilters);
