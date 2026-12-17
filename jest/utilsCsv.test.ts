@@ -63,8 +63,12 @@ describe("utils/csv", () => {
       ]);
     });
 
-    it("logs and returns undefined for an empty row", () => {
-      expect(sanitizeCSVRow([])).toBeUndefined();
+    it("preserves negative numeric values", () => {
+      expect(sanitizeCSVRow([-1])).toEqual([-1]);
+    });
+
+    it("logs and returns an empty row for empty input", () => {
+      expect(sanitizeCSVRow([])).toEqual([]);
     });
   });
 
