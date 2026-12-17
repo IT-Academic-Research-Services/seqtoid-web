@@ -49,4 +49,29 @@ RSpec.describe ComplianceMailer, type: :mailer do
       expect(body).to match(/ACTION REQUIRED/i)
     end
   end
+
+  describe '#screening_retry_exhausted' do
+    subject(:mail) do
+      described_class.screening_retry_exhausted(
+        recipients: ["compliance@ucsf.edu"], hold_id: 12, subject_ref: "Signup:abc", attempts: 10
+      )
+    end
+
+    it 'flags it as an action item naming the signup' do
+      expect(mail.to).to eq(["compliance@ucsf.edu"])
+      expect(mail.subject).to eq("[Export Control][ACTION] Screening retries exhausted -- applicant still unscreened (Signup:abc)")
+    end
+
+    it 'includes the identifiers and says retries continue' do
+      body = mail.body.encoded
+      expect(body).to include("12", "Signup:abc", "10")
+      expect(body).to match(/ACTION REQUIRED/)
+      expect(body).to match(/once a day/)
+    end
+
+    it 'omits the hold line when there is no hold id' do
+      m = described_class.screening_retry_exhausted(recipients: ["c@ucsf.edu"], hold_id: nil, subject_ref: "Signup:x", attempts: 10)
+      expect(m.body.encoded).not_to match(/Hold ID/)
+    end
+  end
 end

@@ -47,6 +47,23 @@ module ExportControl
       nil
     end
 
+    # Notify the configured compliance recipient that ScreeningRetry spent its fast attempts and the
+    # applicant is still unscreened. Identifiers only. Best-effort; never raises.
+    def notify_retry_exhausted(subject_ref:, attempts:, hold_id: nil)
+      recipients = configured_recipients
+      return if recipients.empty? # inert: no recipient configured
+
+      ComplianceMailer.screening_retry_exhausted(
+        recipients: recipients, hold_id: hold_id, subject_ref: subject_ref, attempts: attempts
+      ).deliver_later
+      Rails.logger.info(
+        "#{LOG_MARKER} notified #{recipients.size} recipient(s) of retry exhaustion subject_ref=#{subject_ref}"
+      )
+    rescue StandardError => e
+      Rails.logger.error("#{LOG_MARKER} failed to notify retry exhaustion for #{subject_ref}: #{e.class}: #{e.message}")
+      nil
+    end
+
     # The configured recipient list, split on comma/semicolon/whitespace, blanks removed.
     def configured_recipients
       raw = AppConfigHelper.get_app_config(AppConfig::EXPORT_CONTROL_COMPLIANCE_RECIPIENT).to_s

@@ -55,6 +55,38 @@ RSpec.describe ExportControl::Descartes::SearchEntityClient, type: :service do
     end
   end
 
+  describe 'read timeout (2026-12-15: heavy name matches take 12-16s)' do
+    let(:ok_body) do
+      JSON.dump('transstatus' => 'Passed', 'smaxalert' => '',
+                'searches' => [{ 'nomatch' => '1', 'riskcountry' => '0', 'sdistributedid' => '' }])
+    end
+
+    around do |ex|
+      saved = ENV.fetch('DESCARTES_RPS_READ_TIMEOUT', nil)
+      ex.run
+    ensure
+      saved.nil? ? ENV.delete('DESCARTES_RPS_READ_TIMEOUT') : ENV['DESCARTES_RPS_READ_TIMEOUT'] = saved
+    end
+
+    it 'waits long enough for a slow vendor answer (60s, not the old 10s)' do
+      ENV.delete('DESCARTES_RPS_READ_TIMEOUT')
+      stub_request(:post, search_url).to_return(status: 200, headers: json_headers, body: ok_body)
+      expect(HttpResilience).to receive(:request).with(anything, anything, open_timeout: 4, read_timeout: 60)
+                                                 .and_call_original
+      described_class.new(config: configured).search(party, soptionalid: '42')
+    end
+
+    it 'honours a positive DESCARTES_RPS_READ_TIMEOUT override and ignores junk' do
+      client = described_class.new(config: configured)
+      ENV['DESCARTES_RPS_READ_TIMEOUT'] = '120'
+      expect(client.read_timeout).to eq(120)
+      ENV['DESCARTES_RPS_READ_TIMEOUT'] = 'abc'
+      expect(client.read_timeout).to eq(60)
+      ENV['DESCARTES_RPS_READ_TIMEOUT'] = '0'
+      expect(client.read_timeout).to eq(60)
+    end
+  end
+
   describe '#search request shape' do
     it 'POSTs the credentialed JSON sdoc envelope with our table-keyed soptionalid' do
       stub = stub_request(:post, search_url)
