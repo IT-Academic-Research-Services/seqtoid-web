@@ -82,6 +82,15 @@ spec:
             {{- if .Values.preview.redis.enabled }}
             - name: SKIP_RESQUE_SCHEDULE
               value: "1"
+            # Same ordering problem for Rails.cache: config/environments/development.rb turns the
+            # Redis cache on whenever REDISCLOUD_URL is set, and a preview's REDISCLOUD_URL is its
+            # own in-namespace Redis (preview-redis.yaml, Sync wave -10). PreSync runs before that
+            # Redis exists, so the /health_check `cache` check fails ("Unable to write to cache"),
+            # the gate 500s, the sync aborts and the Redis is never created: every NEW preview
+            # deadlocks. The gate checks that the build serves, not Redis, so run it without the
+            # Redis cache (falls back to the non-Redis store).
+            - name: RAILS_CACHE_REDIS
+              value: "false"
             {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
