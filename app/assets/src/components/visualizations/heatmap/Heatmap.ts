@@ -1286,9 +1286,7 @@ export default class Heatmap {
       });
     });
 
-    // @ts-expect-error CZID-8698 expect strictNullCheck error: error TS2532
     csvRows = csvRows.map(row => [sanitizeCSVRow(row).join()]);
-    // @ts-expect-error CZID-8698 expect strictNullCheck error: error TS2532
     return [[sanitizeCSVRow(csvHeaders).join()], csvRows];
   }
 
