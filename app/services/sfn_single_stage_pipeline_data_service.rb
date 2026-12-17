@@ -448,12 +448,18 @@ class SfnSingleStagePipelineDataService
     }
 
     step_status_s3_file_path = "#{@analysis_run.sfn_results_path}/#{status_file_paths[@analysis_type]}"
-    step_status_json = S3Util.get_s3_file(step_status_s3_file_path)
+    step_status_json = S3Util.get_s3_file(step_status_s3_file_path, level: :warn).presence
 
     if step_status_json
       begin
-        return JSON.parse(step_status_json || "{}")
-      rescue JSON::ParserError
+        return JSON.parse(step_status_json)
+      rescue JSON::ParserError => e
+        LogUtil.log_exception(
+          e,
+          message: "single_stage_pipeline_step_statuses: Error parsing pipeline step statuses JSON",
+          step_status_s3_file_path: step_status_s3_file_path,
+          step_status_json: step_status_json
+        )
         return {}
       end
     end

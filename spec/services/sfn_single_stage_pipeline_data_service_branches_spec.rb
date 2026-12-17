@@ -458,20 +458,29 @@ RSpec.describe SfnSingleStagePipelineDataService do
     before { allow(pipeline_run).to receive(:sfn_results_path).and_return("s3://bucket/results") }
 
     it "parses the status2.json when it exists" do
+      expect(LogUtil).not_to receive(:log_exception)
       allow(S3Util).to receive(:get_s3_file)
-        .with("s3://bucket/results/long_read_mngs_status2.json")
+        .with("s3://bucket/results/long_read_mngs_status2.json", level: :warn)
         .and_return('{"RunValidateInput":{"status":"uploaded"}}')
 
       expect(svc.single_stage_pipeline_step_statuses).to eq("RunValidateInput" => { "status" => "uploaded" })
     end
 
     it "returns an empty hash when the status file is not valid JSON (rescue arm)" do
+      expect(LogUtil).to receive(:log_exception).with(
+        an_instance_of(JSON::ParserError),
+        message: "single_stage_pipeline_step_statuses: Error parsing pipeline step statuses JSON",
+        step_status_json: "not json at all",
+        step_status_s3_file_path: "s3://bucket/results/long_read_mngs_status2.json"
+      ).and_call_original
+
       allow(S3Util).to receive(:get_s3_file).and_return("not json at all")
 
       expect(svc.single_stage_pipeline_step_statuses).to eq({})
     end
 
     it "returns an empty hash when the status file is absent" do
+      expect(LogUtil).not_to receive(:log_exception)
       allow(S3Util).to receive(:get_s3_file).and_return(nil)
 
       expect(svc.single_stage_pipeline_step_statuses).to eq({})
