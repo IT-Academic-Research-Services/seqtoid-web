@@ -134,7 +134,7 @@ task "result_monitor", [:duration] => :environment do |_t, args|
   additional_wait_after_failure = 25
 
   # don't show all the SQL debug info in the logs
-  Rails.logger.level = [1, Rails.logger.level].max
+  Rails.logger.level = [::Logger::Severity.coerce(:info), ::Logger::Severity.coerce(Rails.logger.level)].max
 
   if args[:duration] == "single_iteration"
     MonitorPipelineResults.run(0, 60.0 / checks_per_minute)

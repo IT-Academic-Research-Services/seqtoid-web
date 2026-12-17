@@ -60,6 +60,7 @@
               </td>
               <td><%= JSON.parse(user.allowed_features || "[]").join(", ") %></td>
               <td><%= user.created_at %></td>
+              <td><%= button_to 'Show', user_path(user), method: :get %></td>
               <td><%= button_to 'Edit', edit_user_path(user), method: :get %></td>
               <td><%= button_to 'Destroy', user, method: :delete, onclick: "return confirmDeleteUser(#{user.name.to_json});" %></td>
             </tr>

@@ -36,7 +36,7 @@ module StringUtil
       ErrorHelper::FrontendMetricErrors.invalid_route(url, method),
       exception: err,
       url: url,
-      method: method
+      url_method: method
     )
     raise err
   end

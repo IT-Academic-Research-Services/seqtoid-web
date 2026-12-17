@@ -2,7 +2,7 @@ require 'rails_helper'
 
 # The GeoComply device-location provider (JWT-based BrowserGuard flow). Results are JWTs signed by
 # GeoComply's engine; here a test "engine" key signs them and is published the way GeoComply publishes its
-# keys (geodata-jwt-keys: base64 PEM per kid), so the real signature path is exercised end to end.
+# keys (geodata-jwt-keys: base64 PEM per kid, or a standard JWKS), so the real signature path is exercised.
 RSpec.describe ExportControl::Providers::Geocomply do
   let(:user) { create(:user) }
   let(:ctx) { { user_id: user.id, session_id: "sess-1", ip_address: "203.0.113.7" } }
@@ -103,6 +103,61 @@ RSpec.describe ExportControl::Providers::Geocomply do
     it "skips keys past their not_after" do
       env["GEOCOMPLY_RESULT_KEYS_JSON"] = key_set(key_entry(engine_key, not_after: "2001-01-01T00:00:00Z"))
       expect { verify(engine_token) }.to raise_error(described_class::NoEngineKeys)
+    end
+
+    context "with a standard JWKS key set (what GeoComply serves at .../bootstrap/jwks)" do
+      # Same fields as the live env-staging set: kty, crv, use, key_ops, kid, x, y. No status, no public_key.
+      def jwk_entry(key, kid: "1bccc9c4-c2c6-4516-8583-5fefad647b66", **extra)
+        JWT::JWK.new(key, kid: kid).export.merge(use: "sig", key_ops: ["verify"]).merge(extra)
+      end
+
+      def jwks(*entries)
+        { keys: entries }.to_json
+      end
+
+      it "VERIFIES a result signed by a key in the set" do
+        env["GEOCOMPLY_RESULT_KEYS_JSON"] = jwks(jwk_entry(engine_key))
+        token = engine_token(kid: "1bccc9c4-c2c6-4516-8583-5fefad647b66")
+        expect(verify(token).status).to eq(DeviceLocationAttestation::STATUS_VERIFIED)
+      end
+
+      it "verifies with a JWKS fetched from the URL" do
+        env["GEOCOMPLY_RESULT_KEYS_URL"] = keys_url
+        env["GEOCOMPLY_RESULT_KEYS_JSON"] = nil
+        other = OpenSSL::PKey::EC.generate("prime256v1")
+        stub_request(:get, keys_url).to_return(status: 200, body: jwks(jwk_entry(other, kid: "k-0"), jwk_entry(engine_key)))
+        expect(verify(engine_token(kid: "1bccc9c4-c2c6-4516-8583-5fefad647b66")).status)
+          .to eq(DeviceLocationAttestation::STATUS_VERIFIED)
+      end
+
+      it "fails a result signed by a key that is not in the set" do
+        env["GEOCOMPLY_RESULT_KEYS_JSON"] = jwks(jwk_entry(OpenSSL::PKey::EC.generate("prime256v1")))
+        expect(verify(engine_token).failure_reason).to eq(DeviceLocationAttestation::FAILURE_INVALID_SIGNATURE)
+      end
+
+      {
+        "an encryption key (use enc)" => { use: "enc" },
+        "a key not for verify (key_ops)" => { key_ops: ["encrypt"] },
+        "another curve" => { crv: "P-384" },
+        "an RSA key" => { kty: "RSA" },
+        "a JWK carrying a private part" => { d: "AAAA" },
+      }.each do |what, extra|
+        it "ignores #{what}" do
+          env["GEOCOMPLY_RESULT_KEYS_JSON"] = jwks(jwk_entry(engine_key, **extra))
+          expect { verify(engine_token) }.to raise_error(described_class::NoEngineKeys)
+        end
+      end
+
+      it "skips a malformed JWK but keeps the good ones" do
+        bad = { kty: "EC", crv: "P-256", kid: "bad", x: "not-base64!", y: "nope" }
+        env["GEOCOMPLY_RESULT_KEYS_JSON"] = jwks(bad, jwk_entry(engine_key, kid: "engine-1"))
+        expect(verify(engine_token).status).to eq(DeviceLocationAttestation::STATUS_VERIFIED)
+      end
+
+      it "refuses a geodata-jwt-keys set whose status is not success" do
+        env["GEOCOMPLY_RESULT_KEYS_JSON"] = { status: "error", keys: [key_entry(engine_key)] }.to_json
+        expect { verify(engine_token) }.to raise_error(described_class::NoEngineKeys)
+      end
     end
 
     it "RAISES when no engine keys are configured (the controller turns this into a deny)" do

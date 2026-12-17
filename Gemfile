@@ -43,8 +43,6 @@ gem 'data_migrate'
 gem 'health_check', '~> 3.1.0'
 # Build JSON APIs with ease. Read more: https://github.com/rails/jbuilder
 gem 'jbuilder', '~> 2.11'
-# Logger
-gem 'lograge'
 gem 'multipart-post'
 gem 'silencer'
 # elasticsearch
@@ -60,6 +58,10 @@ gem 'parallel', '1.14.0'
 gem 'puma', '~> 7.2', '>= 7.2.1'
 # Use Redis adapter to run Action Cable in production
 gem 'redis', '~> 4.3'
+# connection_pool 3.0 doesn't to work with older versions of ActiveSupport (7.2), as it passes the pool options in a form connection_pool 3.x cannot handle.
+# It may also be dependent on the Redis version (4.x vs 5.x), so updating Rails/ActiveSupport may be insufficient, and Redis may need to be updated as well.
+# Thus, this pin can come off with Rails 8.0, but it may require Redis 5.x
+gem "connection_pool", "~> 2.5"
 # Sprockets
 gem 'sprockets-rails'
 
@@ -135,7 +137,8 @@ gem 'warden', '~> 1.2'
 gem "rack-cors"
 
 # For structured logging
-gem 'ougai'
+gem 'rails_semantic_logger'
+gem 'semantic_logger_datadog'
 
 # For loading all files in a directory
 gem 'require_all'

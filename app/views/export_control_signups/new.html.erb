@@ -136,32 +136,14 @@
         czid_transfer_requests sidecar; they are never added to the screening payload.
       %>
       <div class="ec-field ec-czid">
-        <input class="ec-czid-toggle" type="checkbox" id="wants_czid_data_transferred"
-               name="wants_czid_data_transferred" value="1"
-               <%= "checked" if params[:wants_czid_data_transferred] == "1" %>>
-        <label class="ec-czid-label" for="wants_czid_data_transferred">
-          Transfer my existing CZ ID data to SeqtoID
-          <span class="ec-choice-desc">
-            If you have a CZ ID account, we can migrate your existing data. Enter the email on that account
-            below — it may differ from the email you are registering with.
-          </span>
-        </label>
+        <input type="hidden" id="wants_czid_data_transferred"
+               name="wants_czid_data_transferred" value="0" />
         <%# Operator-editable CZ ID transfer notice (read into @czid_transfer_notice_text). Plain text, HTML-escaped by ERB; blank or unset renders nothing. See the PR description for the escaping details. %>
         <% if @czid_transfer_notice_text.present? %>
           <p class="ec-czid-notice" role="note"><%= @czid_transfer_notice_text %></p>
         <% end %>
-        <div class="ec-czid-reveal">
-          <label class="ec-label" for="czid_account_email">
-            CZ ID account email <span class="ec-req" aria-hidden="true">*</span>
-          </label>
-          <input class="ec-input" type="email" id="czid_account_email" name="czid_account_email"
-                 autocomplete="email" maxlength="255" value="<%= params[:czid_account_email] %>"
-                 <%= 'aria-invalid="true"'.html_safe if @czid_error %>
-                 <%= 'aria-describedby="czid-error"'.html_safe if @czid_error %>>
-          <% if @czid_error %>
-            <p id="czid-error" class="ec-error"><%= @czid_error %></p>
-          <% end %>
-        </div>
+        <input type="hidden" id="czid_account_email" name="czid_account_email"
+               value="" />
       </div>
 
       <%#

@@ -83,13 +83,10 @@ Rails.application.configure do
   ENV["AUTH0_MANAGEMENT_CLIENT_ID"] = "FakeAuth0ClientId"
   ENV["AUTH0_MANAGEMENT_CLIENT_SECRET"] = "FakeAuth0ClientSecret"
   ENV["AUTH0_CONNECTION"] = "Username-Password-Authentication"
+  ENV["SAMPLES_BUCKET_NAME"] = "idseq-samples-development" unless ENV["SAMPLES_BUCKET_NAME"]
+  ENV["SAMPLES_BUCKET_NAME_V1"] = "czi-infectious-disease-development-samples" unless ENV["SAMPLES_BUCKET_NAME_V1"]
+  ENV["ALIGNMENT_CONFIG_DEFAULT_NAME"] = "2024-02-06" unless ENV["ALIGNMENT_CONFIG_DEFAULT_NAME"]
 
-  if Rails.logger.blank?
-    Logging.init_logging(
-      config,
-      level: ENV.fetch("RAILS_LOG_LEVEL", "warn").to_sym,
-      # formatter: Ougai::Formatters::Readable.new,
-      lograge_enabled: false # lograge intercepts HTTP requests, which breaks some tests
-    )
-  end
+  config.log_level = ENV.fetch("LOG_LEVEL", :warn).to_sym
+  Logging.init_logging(config) # , formatter: SemanticLogger::Formatters::Color.new)
 end

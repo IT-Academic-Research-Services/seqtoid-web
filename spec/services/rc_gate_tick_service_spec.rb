@@ -23,7 +23,32 @@ RSpec.describe RcGateTickService, type: :service do
     end
   end
 
+  # Minimal Redis for the tick lock (SET NX EX / GET / DEL).
+  class FakeRcGateRedis
+    attr_reader :store
+
+    def initialize
+      @store = {}
+    end
+
+    def set(key, value, nx: false, ex: nil)
+      return false if nx && @store.key?(key)
+
+      @store[key] = value
+      true
+    end
+
+    def get(key)
+      @store[key]
+    end
+
+    def del(key)
+      @store.delete(key) ? 1 : 0
+    end
+  end
+
   let(:s3) { FakeRcGateS3.new }
+  let(:redis) { FakeRcGateRedis.new }
   let(:owner) { create(:admin, email: "rc-gate-owner@example.com") }
   let(:result_key) { "bench-bucket/rc-gates/rc-2026.11.10/result.json" }
   let(:now) { Time.utc(2026, 11, 10, 12, 0, 0) }
@@ -68,6 +93,7 @@ RSpec.describe RcGateTickService, type: :service do
     allow(AwsClient).to receive(:[]).and_call_original
     allow(AwsClient).to receive(:[]).with(:s3).and_return(s3)
     allow(Resque).to receive(:enqueue)
+    allow(Resque).to receive(:redis).and_return(redis)
     allow(SfnBenchmarkPipelineDispatchService).to receive(:call).and_return(true)
     allow(VersionRetrievalService).to receive(:call).and_call_original
     allow(VersionRetrievalService).to receive(:call).with(anything, WorkflowRun::WORKFLOW[:short_read_mngs]).and_return("8.3.15")
@@ -83,6 +109,51 @@ RSpec.describe RcGateTickService, type: :service do
     expect(tick(environment: env.except("DEV_PIN_RC"))).to eq(:not_pinned)
     expect(s3.puts).to eq(0)
     expect(Project.find_by(name: "RC Benchmarks")).to be_nil
+  end
+
+  context "when keyed by the served image (RC_GATE_KEY_BY=image, env-staging)" do
+    let(:image_env) { env.except("DEV_PIN_KIND", "DEV_PIN_RC").merge("RC_GATE_KEY_BY" => "image") }
+
+    it "gates the served build under its image tag, with no RC pin" do
+      expect(tick(environment: image_env)).to eq("running")
+      written = JSON.parse(s3.objects.fetch("bench-bucket/rc-gates/sha-abc12345/result.json"))
+      expect(written).to include("rc" => "sha-abc12345", "image_tag" => "sha-abc12345")
+      expect(Sample.find_by(name: "rc-gate sha-abc12345 idseq_bench_5")).to be_present
+    end
+
+    it "ignores a leftover dev pin" do
+      tick(environment: image_env.merge("DEV_PIN_KIND" => "rc", "DEV_PIN_RC" => "rc-2026.11.10"))
+      expect(s3.objects.keys).to eq(["bench-bucket/rc-gates/sha-abc12345/result.json"])
+    end
+
+    it "is a no-op without an image tag" do
+      expect(tick(environment: image_env.except("RC_GATE_IMAGE_TAG"))).to eq(:not_pinned)
+      expect(s3.puts).to eq(0)
+    end
+  end
+
+  it "rejects an unknown RC_GATE_KEY_BY" do
+    expect { tick(environment: env.merge("RC_GATE_KEY_BY" => "lease")) }.to raise_error(ArgumentError, /RC_GATE_KEY_BY/)
+    expect(s3.puts).to eq(0)
+  end
+
+  describe "the tick lock (CronJob and RcGateTickJob can fire together)" do
+    it "does nothing while another tick holds the gate's lock" do
+      redis.set("rc_gate_tick:rc-2026.11.10", "other-tick")
+      expect(tick).to eq(:locked)
+      expect(s3.puts).to eq(0)
+      expect(Sample.count).to eq(0)
+    end
+
+    it "releases its lock afterwards, but never another tick's" do
+      tick
+      expect(redis.store).not_to have_key("rc_gate_tick:rc-2026.11.10")
+    end
+
+    it "ticks unlocked when Redis is unavailable" do
+      allow(redis).to receive(:set).and_raise(Redis::CannotConnectError)
+      expect(tick).to eq("running")
+    end
   end
 
   it "is a no-op once the result is terminal" do

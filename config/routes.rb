@@ -143,7 +143,7 @@ Rails.application.routes.draw do
   # the non-bypassable deny page.
   get  'export_control_clearance',          to: 'export_control_clearances#new',      as: :new_export_control_clearance
   post 'export_control_clearance',          to: 'export_control_clearances#create',   as: :export_control_clearances
-  get  'export_control_clearance_denied',   to: 'export_control_clearances#denied',    as: :export_control_clearance_denied
+  get  'export_control_clearance_denied',   to: 'export_control_clearances#denied', as: :export_control_clearance_denied
 
   # SMP-1854 — pre-account export-control SIGNUP flow (public/anonymous; dependency-free, works with JS off).
   # create is a STUB that discards the payload until the pre-account screening producer endpoint exists;
@@ -339,7 +339,7 @@ Rails.application.routes.draw do
   resources :persisted_backgrounds, only: [:index, :create]
   resources :persisted_backgrounds, only: [:update, :show], param: :projectId
 
-  resources :users, only: [:create, :edit, :update, :destroy, :index] do
+  resources :users, only: [:create, :show, :edit, :update, :destroy, :index] do
     collection do
       get :feature_flags
       post :feature_flag

@@ -173,19 +173,16 @@ RSpec.describe BulkDownload, type: :model do
       bd = create(:bulk_download, user: @joe, download_type: "sample_overview", status: BulkDownload::STATUS_SUCCESS)
       allow(S3_PRESIGNER).to receive(:presigned_url).and_raise(StandardError, "presign boom")
 
-      log_output = StringIO.new
-      allow(Rails).to receive(:logger).and_return(Logging.create_json_logger(log_output, :debug))
+      json_logs = capture_logging(:info) do
+        expect(bd.output_file_presigned_url).to be_nil
+      end
 
-      expect(bd.output_file_presigned_url).to be_nil
-
-      logged = log_output.string
-      expect(logged).to include("BulkDownloadPresignError")
-      expect(bd.access_token).to be_present
-      expect(logged).not_to include(bd.access_token)
-      expect(logged).not_to include("access_token")
-      # The failing download is still identifiable without the credential.
-      expect(logged).to include("bulk_download_id")
-      expect(logged).to include(bd.id.to_s)
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(error: hash_including(:stack, kind: "StandardError", message: "presign boom"),
+                                      level: "error",
+                                      message: "StandardError: presign boom",
+                                      payload: { bulk_download_id: bd.id, message: "BulkDownloadPresignError: presign boom" })
+      expect(json_logs[0]).not_to include(:access_token, :http)
     end
   end
 

@@ -21,13 +21,9 @@ RSpec.describe SupportRequestsController, type: :controller do
   before { sign_in @joe }
 
   # Capture the operator-only payload handed to LogUtil.log_message.
-  def capture_payload
-    logger = Rails.logger
-    Rails.logger = Logging.create_json_logger(string_io, :debug)
-    yield
-    JSON.parse(string_io.string.split("\n").last, symbolize_names: true)
-  ensure
-    Rails.logger = logger
+  def capture_payload(&block)
+    json_logs = capture_logging(:debug, &block)
+    json_logs.find { |json_log| json_log.key?(:payload) && json_log[:payload][:event] == "support_request" }[:payload]
   end
 
   describe "POST #create error path (fail-soft -> 500)" do

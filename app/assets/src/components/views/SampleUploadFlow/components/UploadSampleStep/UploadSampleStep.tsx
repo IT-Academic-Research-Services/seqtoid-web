@@ -72,6 +72,7 @@ import {
   openBasespaceOAuthPopup,
   removeLaneFromName,
 } from "../../utils";
+import { UploadAllowanceNotice } from "../ReviewStep/components/UploadAllowanceNotice";
 import { WorkflowSelector } from "../WorkflowSelector";
 import { BasespaceSampleImport } from "./components/BasespaceSampleImport";
 import { LocalSampleFileUpload } from "./components/LocalSampleFileUpload";
@@ -152,6 +153,9 @@ class UploadSampleStepCC extends React.Component<
     usedClearLabs: false,
     files: [],
     validatingSamples: false, // Disable the "Continue" button while validating samples.
+    // The selected samples would go over the user's weekly upload allowance (UploadAllowanceNotice):
+    // say so here, before the metadata step, rather than only at review.
+    uploadAllowanceExceeded: false,
   };
 
   async componentDidMount() {
@@ -1196,6 +1200,12 @@ class UploadSampleStepCC extends React.Component<
     });
   };
 
+  handleUploadAllowanceExceededChange = (exceeded: boolean) => {
+    if (exceeded !== this.state.uploadAllowanceExceeded) {
+      this.setState({ uploadAllowanceExceeded: exceeded });
+    }
+  };
+
   handleContinueButtonTooltip = () => {
     const {
       currentTab,
@@ -1214,6 +1224,10 @@ class UploadSampleStepCC extends React.Component<
       !localSamples.every(element => element.finishedValidating)
     ) {
       return "Please wait for file validation to complete";
+    }
+
+    if (this.state.uploadAllowanceExceeded) {
+      return "This upload is over your weekly upload limit. See the note next to this button.";
     }
 
     if (!selectedProject) return "Please select a project to continue";
@@ -1311,6 +1325,10 @@ class UploadSampleStepCC extends React.Component<
 
     // If the user has selected more than 500 samples, disable the continue button.
     if (size(this.getSelectedSamples(currentTab)) > 500) {
+      return false;
+    }
+
+    if (this.state.uploadAllowanceExceeded) {
       return false;
     }
 
@@ -1674,6 +1692,11 @@ class UploadSampleStepCC extends React.Component<
           )}
         </div>
         <div className={cs.controls}>
+          <UploadAllowanceNotice
+            uploadType={currentTab}
+            sampleCount={size(this.getSelectedSamples(currentTab))}
+            onExceededChange={this.handleUploadAllowanceExceededChange}
+          />
           {readyForBasespaceAuth && (
             <div className={cs.helpText}>
               Please authorize SeqtoID to fetch your selected samples from

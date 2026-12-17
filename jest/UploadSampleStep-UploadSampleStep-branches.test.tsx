@@ -18,6 +18,13 @@
 //   * the whole S3/remote tab: file naming, selection, Continue, and the
 //     500-sample ceiling.
 
+// The weekly upload allowance notice loads GET /samples/upload_allowance; keep it off the network.
+// No allowance => the notice shows nothing and blocks nothing.
+jest.mock("~/api/upload", () => ({
+  ...jest.requireActual("~/api/upload"),
+  getUploadAllowance: jest.fn(() => Promise.reject(new Error("not in tests"))),
+}));
+
 jest.mock("@biowasm/aioli", () => ({
   __esModule: true,
   default: class {

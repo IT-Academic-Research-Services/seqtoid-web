@@ -103,6 +103,7 @@ RSpec.describe ElasticsearchQueryHelper, type: :helper do
       expect(LogUtil).not_to receive(:log_error)
       expect(LogUtil).to receive(:log_message).with(
         /last_read_at failed/,
+        level: :warn,
         errors: true,
         items: items,
         pipeline_run_ids: [11],

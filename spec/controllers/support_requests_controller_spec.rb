@@ -28,24 +28,24 @@ RSpec.describe SupportRequestsController, type: :controller do
       end
 
       it "returns 201 created and records the rich, support-side payload" do
-        expect(Rails.logger).to receive(:info).with(
-          a_string_matching(/\[support_request\] /)
-        )
-        expect(Rails.logger).to receive(:info).with(
-          a_string_matching(/Support request from user #{@user.id}/),
-          hash_including(
-            event: "support_request",
-            user_id: @user.id,
-            user_email: @user.email,
-            # user-facing quick report fields
-            error: "TypeError: cannot read property 'foo' of undefined",
-            task: "Bulk download",
-            project: "Project 7",
-            account_name: "Test User",
-          )
-        )
+        json_logs = capture_logging(:info) do
+          post :create, params: valid_params
+        end
 
-        post :create, params: valid_params
+        expect(json_logs.length).to be >= 2
+        expect(json_logs[0]).to include(level: "info", message: /\[support_request\] /)
+        expect(json_logs[1]).to include(level: "info",
+                                        message: /Support request from user #{@user.id}/,
+                                        payload: hash_including(event: "support_request",
+                                                                user_id: @user.id,
+                                                                user_email: @user.email,
+                                                                # user-facing quick report fields
+                                                                error: "TypeError: cannot read property 'foo' of undefined",
+                                                                task: "Bulk download",
+                                                                project: "Project 7",
+                                                                account_name: "Test User"),
+                                        request_id: nil,
+                                        usr: { id: @user.id, name: @user.name, email: @user.email })
 
         expect(response).to have_http_status(:created)
         json_response = JSON.parse(response.body)
@@ -54,10 +54,10 @@ RSpec.describe SupportRequestsController, type: :controller do
       end
 
       it "attaches a correlation id, summary, matched runbook, and log deep-links" do
-        captured = nil
-        allow(Rails.logger).to receive(:info) { |_msg, **payload| captured = payload }
-
-        post :create, params: valid_params
+        json_logs = capture_logging(:info) do
+          post :create, params: valid_params
+        end
+        captured = json_logs[1][:payload]
 
         expect(captured[:correlation_id]).to be_present
         expect(captured[:summary]).to include("Bulk download")
@@ -89,10 +89,10 @@ RSpec.describe SupportRequestsController, type: :controller do
           ]
           allow(SupportActionLogQuery).to receive(:recent_steps).and_return(steps)
 
-          captured = nil
-          allow(Rails.logger).to receive(:info) { |_msg, **payload| captured = payload }
-
-          post :create, params: valid_params
+          json_logs = capture_logging(:info) do
+            post :create, params: valid_params
+          end
+          captured = json_logs[1][:payload]
 
           expect(captured[:action_log_steps]).to eq(steps)
           expect(captured[:summary]).to include("Recent steps:")
@@ -106,10 +106,10 @@ RSpec.describe SupportRequestsController, type: :controller do
           ]
           allow(SupportActionLogQuery).to receive(:recent_steps).and_return(steps)
 
-          captured = nil
-          allow(Rails.logger).to receive(:info) { |_msg, **payload| captured = payload }
-
-          post :create, params: valid_params
+          json_logs = capture_logging(:info) do
+            post :create, params: valid_params
+          end
+          captured = json_logs[1][:payload]
 
           journey = captured[:journey]
           expect(journey[:step_count]).to eq(2)
@@ -123,13 +123,13 @@ RSpec.describe SupportRequestsController, type: :controller do
       end
 
       it "falls back to a generic runbook when nothing matches" do
-        captured = nil
-        allow(Rails.logger).to receive(:info) { |_msg, **payload| captured = payload }
-
-        post :create, params: {
-          quick_report: { errorName: "Something odd", task: "Home" },
-          diagnostics: { route: "/home" },
-        }
+        json_logs = capture_logging(:info) do
+          post :create, params: {
+            quick_report: { errorName: "Something odd", task: "Home" },
+            diagnostics: { route: "/home" },
+          }
+        end
+        captured = json_logs[1][:payload]
 
         expect(captured[:runbook][:id]).to eq("generic_triage")
       end
@@ -149,9 +149,18 @@ RSpec.describe SupportRequestsController, type: :controller do
   context "when the user is not signed in" do
     describe "POST #create" do
       it "does not record the request and redirects to login" do
-        expect(Rails.logger).not_to receive(:info)
-        post :create, params: { description: "hello" }
+        json_logs = capture_logging(:info) do
+          post :create, params: { description: "hello" }
+        end
+
         expect(response).to have_http_status(:redirect)
+
+        expect(json_logs.length).to be >= 1
+        expect(json_logs[0]).to include(level: "info",
+                                        message: "Redirected to",
+                                        payload: { location: "http://test.host/auth0/login" },
+                                        request_id: nil,
+                                        usr: nil)
       end
     end
   end

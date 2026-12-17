@@ -573,7 +573,8 @@ workers:
   resque:
     args: ["rake", "resque:workers"]
     replicaCount: 1
-    queue: "data_migration,q03_pipeline_run,result_monitor_loader,transfer_basespace_fastq_files,initiate_fastq_files_s3_cp,generate_bulk_download,precache_report_info,handle_sfn_notifications_timeout,elasticsearch_index,clear_resque_failure_queue,rerun,support_enrichment"
+    # rc_gate_tick: the event-driven RC benchmark gate tick (RcGateTickJob); enqueued only where rcGate is enabled.
+    queue: "data_migration,q03_pipeline_run,result_monitor_loader,transfer_basespace_fastq_files,initiate_fastq_files_s3_cp,generate_bulk_download,precache_report_info,handle_sfn_notifications_timeout,elasticsearch_index,clear_resque_failure_queue,rerun,support_enrichment,rc_gate_tick"
     samplesBucket: true
     resources:
       requests:
@@ -689,6 +690,9 @@ taxonRefresh:
 # app/services/rc_gate_tick_service.rb (result.json contract).
 rcGate:
   enabled: false
+  # What a gate run belongs to: pin (the RC dev is pinned to; legacy) or image (the image tag this
+  # environment serves; env-staging vets RCs after they ship). See templates/rc-gate-cronjob.yaml.
+  keyBy: pin
   schedule: "*/15 * * * *"
   # s3://<bucket>/<prefix>/ ; the tick writes <prefix>/<rc>/result.json.
   resultsPrefix: ""

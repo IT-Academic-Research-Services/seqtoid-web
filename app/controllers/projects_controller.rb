@@ -7,6 +7,7 @@ class ProjectsController < ApplicationController
   include ParameterSanitization
   include ProjectsDiscovery
   include OtelActionLogging
+  include DbReaderActions
 
   # CZID-472: per-user action log for support triage (identifiers only, no PII).
   log_user_actions :create, action: "project.create"
@@ -40,6 +41,8 @@ class ProjectsController < ApplicationController
   before_action :login_required, only: [:create, :new]
 
   around_action :instrument_with_timer
+  # Heavy read-only Discovery aggregates run on the DB reader when one is configured (see DbReaderActions).
+  read_from_replica only: [:index, :dimensions]
 
   MAX_BINS = 34
   FAR_FUTURE_DAYS = 100_000

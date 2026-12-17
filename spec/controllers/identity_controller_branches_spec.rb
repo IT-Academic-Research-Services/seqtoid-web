@@ -72,4 +72,30 @@ RSpec.describe IdentityController, type: :controller do
       expect(IdentityController::InvalidTokenError.new.message).not_to include("Error:")
     end
   end
+
+  describe "decrypt_token" do
+    it "should handle decryption failures" do
+      error_msg = "Invalid token receivedError: decrypt_token: scripts/token_auth.py --decrypt_token failed"
+
+      json_logs = capture_logging(:info) do
+        expect do
+          controller.send(:decrypt_token, "invalid")
+        end.to raise_error(IdentityController::InvalidTokenError)
+      end
+
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(environment: "test",
+                                      error: hash_including(
+                                        :stack,
+                                        kind: IdentityController::InvalidTokenError.name,
+                                        message: error_msg
+                                      ),
+                                      level: "error",
+                                      message: "#{IdentityController::InvalidTokenError.name}: #{error_msg}",
+                                      payload: hash_including(
+                                        :command_status,
+                                        :command_stderr
+                                      ))
+    end
+  end
 end

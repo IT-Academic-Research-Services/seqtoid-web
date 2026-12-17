@@ -63,7 +63,7 @@ class ProcessScreeningJob
   # a Resque retry). The hold itself is already recorded by ScreeningService; the officer sees it in
   # Descartes regardless, so the worst case is losing the auto-provision-on-release convenience.
   def hold_pending_signup(payload)
-    PendingSignup.hold!(
+    signup = PendingSignup.hold!(
       subject_ref: payload['correlation_id'],
       screening_id: payload['screening_id'],
       callback_url: payload['callback_url'],
@@ -71,6 +71,9 @@ class ProcessScreeningJob
       subject: payload['subject'],
       soptionalid: payload['soptionalid']
     )
+    # Tell the applicant their request is under review ("SeqtoID Access Request Received"). Once per
+    # signup (a replayed screen finds status_email_sent_at set); never raises; no-op while the switch is off.
+    ExportControl::SignupStatusEmails.pending(signup)
   rescue StandardError => e
     Rails.logger.error("[ProcessScreeningJob] #{payload['correlation_id']} pending-signup hold failed: #{e.class}")
     # This is the failure that stranded a real applicant in env-prod on 2026-09-23: the hold row could not

@@ -36,6 +36,22 @@ primary_deployed: &primary_deployed
   <<: *deployed
   database_tasks: <%= ENV.fetch('PRIMARY_DB_TASKS', 'true') == 'true' %>
 
+# --- Read replica (opt-in) ------------------------------------------------------------------------------
+# A `reading` role for the primary database. It is wired up ONLY when RDS_READER_ADDRESS is set (see
+# config/initializers/db_reader.rb); otherwise these entries are inert and every query stays on the
+# primary exactly as before. replica: true keeps db:create / migrate / schema tasks off it. Rails
+# sets prevent_writes on the reading role, so a write inside a reader block raises instead of landing
+# on the replica. Used for the heavy, read-only Discovery aggregates (DbReader concern).
+primary_replica_deployed: &primary_replica_deployed
+  <<: *deployed
+  host: <%= ENV['RDS_READER_ADDRESS'].presence || ENV['RDS_ADDRESS'] %>
+  replica: true
+
+primary_replica_local: &primary_replica_local
+  <<: *default
+  host: <%= ENV['RDS_READER_ADDRESS'].presence || ENV['RDS_ADDRESS'] || ENV['DB_HOST'] || '127.0.0.1' %>
+  replica: true
+
 # --- The standalone export-control SCREENING service's connection (Option A) ---------------------------
 # The screening models (ScreeningResult, Hold, PendingSignup, via ScreeningRecord) route HERE. It is a
 # ROUTING ALIAS to the primary DB everywhere EXCEPT the screening-service role, where SCREENING_DB_*
@@ -67,6 +83,9 @@ development:
     # sandbox (which runs as RAILS_ENV=development) point at its OWN schema on the shared dev
     # Aurora, e.g. idseq_pr_N. Unset -> idseq_dev, byte-identical to today.
     database: <%= ENV['DB_NAME'] || 'idseq_dev' %>
+  primary_replica:
+    <<: *primary_replica_local
+    database: <%= ENV['DB_NAME'] || 'idseq_dev' %>
   screening:
     <<: *screening_conn
     host: <%= ENV['SCREENING_DB_ADDRESS'] || ENV['RDS_ADDRESS'] || ENV['DB_HOST'] || '127.0.0.1' %>
@@ -75,6 +94,8 @@ development:
 prod:
   primary:
     <<: *primary_deployed
+  primary_replica:
+    <<: *primary_replica_deployed
   screening:
     <<: *screening_conn
     host: <%= ENV['SCREENING_DB_ADDRESS'] || ENV['RDS_ADDRESS'] %>
@@ -82,6 +103,8 @@ prod:
 staging:
   primary:
     <<: *primary_deployed
+  primary_replica:
+    <<: *primary_replica_deployed
   screening:
     <<: *screening_conn
     host: <%= ENV['SCREENING_DB_ADDRESS'] || ENV['RDS_ADDRESS'] %>
@@ -89,6 +112,8 @@ staging:
 sandbox:
   primary:
     <<: *primary_deployed
+  primary_replica:
+    <<: *primary_replica_deployed
   screening:
     <<: *screening_conn
     host: <%= ENV['SCREENING_DB_ADDRESS'] || ENV['RDS_ADDRESS'] %>
@@ -99,6 +124,8 @@ sandbox:
 env-prod:
   primary:
     <<: *primary_deployed
+  primary_replica:
+    <<: *primary_replica_deployed
   screening:
     <<: *screening_conn
     host: <%= ENV['SCREENING_DB_ADDRESS'] || ENV['RDS_ADDRESS'] %>
@@ -109,6 +136,9 @@ test:
     # parallel_tests gives each worker its own DB via TEST_ENV_NUMBER (empty for
     # process 1, "2","3",… for the rest) so N processes share the one MySQL container
     # without stepping on each other. Serial runs (no TEST_ENV_NUMBER) stay idseq_test.
+    database: idseq_test<%= ENV['TEST_ENV_NUMBER'] %>
+  primary_replica:
+    <<: *primary_replica_local
     database: idseq_test<%= ENV['TEST_ENV_NUMBER'] %>
   screening:
     <<: *screening_conn

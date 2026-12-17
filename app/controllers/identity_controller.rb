@@ -139,8 +139,14 @@ class IdentityController < ApplicationController
     )
 
     unless status.success?
-      LogUtil.log_error(InvalidTokenError.new(stderr))
-      raise InvalidTokenError
+      ex = InvalidTokenError.new("decrypt_token: #{TOKEN_AUTH_SERVICE} --decrypt_token failed")
+      LogUtil.log_exception(
+        ex,
+        command_status: status.inspect,
+        command_stdout: stdout.slice(0, 4096).presence,
+        command_stderr: stderr.slice(0, 4096).presence
+      )
+      raise ex
     end
 
     JSON.parse(stdout)

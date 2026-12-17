@@ -1,3 +1,4 @@
+import type { SeverityLevel } from "@sentry/browser";
 import * as Sentry from "@sentry/browser";
 import axios from "axios";
 
@@ -9,12 +10,17 @@ interface LogErrorParams {
   details?: {
     [key: string]: any;
   };
+  // Sentry level for message-only reports (no Error exception). Sentry.captureMessage defaults to
+  // "info", and the beforeSend in index.tsx drops info/log/debug events, so a report that must reach
+  // Sentry -- e.g. an upload failure -- passes "error" here.
+  level?: SeverityLevel;
 }
 
 export const logError = ({
   message,
   exception = null,
   details = {},
+  level,
 }: LogErrorParams) => {
   // TODO: Should we log the error to the browser? Makes debugging much easier.
   console.error("logError:", message, exception, details);
@@ -28,6 +34,7 @@ export const logError = ({
       });
     } else {
       Sentry.captureMessage(message, {
+        level,
         extra: {
           ...details,
           exception: JSON.stringify(exception),
@@ -36,6 +43,7 @@ export const logError = ({
     }
   } else {
     Sentry.captureMessage(message, {
+      level,
       extra: details,
     });
   }

@@ -1,7 +1,7 @@
 class UsersController < ApplicationController
   skip_before_action :authenticate_user!, only: [:password_new, :register]
   before_action :admin_required, except: [:password_new, :register, :update_user_data, :post_user_data_to_airtable]
-  before_action :set_user, only: [:edit, :update, :destroy, :update_user_data, :post_user_data_to_airtable]
+  before_action :set_user, only: [:show, :edit, :update, :destroy, :update_user_data, :post_user_data_to_airtable]
 
   # GET /users
   # GET /users.json
@@ -34,6 +34,10 @@ class UsersController < ApplicationController
     )
   rescue StandardError => err
     render json: [err], status: :unprocessable_content
+  end
+
+  # GET /users/1
+  def show
   end
 
   # GET /users/1/edit

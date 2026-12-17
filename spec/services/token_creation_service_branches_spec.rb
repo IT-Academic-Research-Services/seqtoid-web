@@ -12,15 +12,32 @@ RSpec.describe TokenCreationService, type: :service do
 
   describe "#call when the token_auth script exits non-zero" do
     it "logs a TokenCreationError and raises it (the `unless status.success?` arm)" do
+      stderr_text = "token_auth.py failed"
+      error_msg = "Invalid token receivedError: generate_token: scripts/token_auth.py --create_token failed for user_id [#{@joe.id}]"
       failing_status = instance_double(Process::Status, success?: false)
-      allow(Open3).to receive(:capture3).and_return(["", "token_auth.py failed", failing_status])
+      allow(Open3).to receive(:capture3).and_return(["", stderr_text, failing_status])
 
-      expect(LogUtil).to receive(:log_error)
-        .with(an_instance_of(IdentityController::TokenCreationError))
+      json_logs = capture_logging(:info) do
+        expect do
+          TokenCreationService.call(user_id: @joe.id)
+        end.to raise_error(IdentityController::TokenCreationError)
+      end
 
-      expect do
-        TokenCreationService.call(user_id: @joe.id)
-      end.to raise_error(IdentityController::TokenCreationError)
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(environment: "test",
+                                      error: hash_including(
+                                        :stack,
+                                        kind: IdentityController::TokenCreationError.name,
+                                        message: error_msg
+                                      ),
+                                      level: "error",
+                                      message: "#{IdentityController::TokenCreationError.name}: #{error_msg}",
+                                      payload: hash_including(
+                                        :command_status,
+                                        command_stderr: stderr_text,
+                                        # TokenCreationService explicitly converts user_id to a string for some reason
+                                        user_id: @joe.id.to_s
+                                      ))
     end
   end
 end

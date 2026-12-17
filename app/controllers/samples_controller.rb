@@ -10,6 +10,7 @@ class SamplesController < ApplicationController
   include ReportsHelper
   include ParameterSanitization
   include OtelActionLogging
+  include DbReaderActions
 
   # CZID-472: per-user action log for support triage (identifiers only, no PII).
   log_user_actions :bulk_upload_with_metadata, action: "sample.bulk_upload",
@@ -75,6 +76,8 @@ class SamplesController < ApplicationController
   end
 
   around_action :instrument_with_timer
+  # Heavy read-only Discovery aggregates run on the DB reader when one is configured (see DbReaderActions).
+  read_from_replica only: [:dimensions, :stats]
 
   MAX_PAGE_SIZE_V2 = 100
   MAX_BINS = 34
@@ -1001,6 +1004,21 @@ class SamplesController < ApplicationController
     pipeline_run = select_pipeline_run(@sample, params[:pipeline_version])
     background_id = get_background_id(@sample, params[:background])
     @report_csv = PipelineReportService.call(pipeline_run, background_id, csv: true)
+    report_rows = CSV.parse(@report_csv, headers: true)
+    if report_rows.headers&.include?("tax_level")
+      report_rows.each do |row|
+        row["tax_level"] =
+          case row["tax_level"]
+          when TaxonCount::TAX_LEVEL_GENUS.to_s then "genus"
+          when TaxonCount::TAX_LEVEL_SPECIES.to_s then "species"
+          else row["tax_level"]
+          end
+      end
+      @report_csv = CSV.generate do |csv|
+        csv << report_rows.headers
+        report_rows.each { |row| csv << row.fields }
+      end
+    end
     send_data @report_csv, filename: @sample.name + '_report.csv'
   end
 

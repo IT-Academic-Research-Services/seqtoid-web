@@ -38,6 +38,21 @@ module Czid
     config.time_zone = 'Pacific Time (US & Canada)'
     config.active_record.default_timezone = :local
     config.middleware.use Rack::Deflater
+    # Headers for files served by ActionDispatch::Static (only when an env sets
+    # RAILS_SERVE_STATIC_FILES, see config/environments/*.rb). The image's public/ holds only
+    # public/assets, and every file there is content-digested by assets:precompile, so a
+    # one-year immutable cache is safe and matches what Sprockets sends today.
+    #
+    # Why serve them statically: through Sprockets, Puma 7 writes the asset as one big string
+    # (or as Rack::Deflater chunks) via Request#fast_write_str, which drops the connection when a
+    # socket write stays blocked for Puma::Const::WRITE_TIMEOUT (10s, not configurable in 7.x or
+    # 8.x). Behind the ALB a slow HTTP/1.1 client then gets a truncated ~10 MB vendors bundle that
+    # the ALB logs as 200. ActionDispatch::Static instead returns a file body, which Puma writes
+    # with IO.copy_stream (no such timeout), and it serves the precompiled .gz with a
+    # Content-Length (2.4 MB instead of 10.5 MB, and no per-request gzip CPU).
+    config.public_file_server.headers = {
+      "cache-control" => "public, max-age=31536000, immutable",
+    }
     config.encoding = "utf-8"
 
     # ActionMailer settings
@@ -77,6 +92,15 @@ module Czid
     config.x.constants.default_background = Integer(ENV.fetch("DEFAULT_BACKGROUND_ID", "26"))
 
     ActiveRecord::Migration.verbose = false
+
+    config.log_level = ENV.fetch("LOG_LEVEL", ENV.fetch("RAILS_LOG_LEVEL", "info")).to_sym
+
+    # Logging unpermitted_parameters sometimes causes infinite-recursion when JSON serializes the params.
+    # IE: ActionController::Base and ActionDispatch::Request reference each other
+    # config.action_controller.action_on_unpermitted_parameters = false
+
+    config.active_record.verbose_query_logs = false
+    config.colorize_logging = false
   end
 end
 

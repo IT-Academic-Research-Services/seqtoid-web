@@ -28,30 +28,47 @@ Rails.application.configure do
   # Enable server timing
   config.server_timing = true
 
-  # Enable/disable caching. By default caching is disabled.
-  # Run rails dev:cache to toggle caching.
-  if Rails.root.join("tmp/caching-dev.txt").exist?
+  # Redis-backed Rails.cache for the DEPLOYED dev env: opt-out with RAILS_CACHE_REDIS=false (set via
+  # extraEnv in the dev values), and thus Redis cache is on by default. The image build's
+  # assets:precompile boot still has caching disabled (no REDISCLOUD_URL), but local runs and
+  # preview sandboxes use Redis caching if REDISCLOUD_URL is defined, :null_store otherwise.
+  # There is also an option to enable in-memory caching using `rails dev:cache` if desired.
+  # Without this, Rails.cache is a no-op and e.g. report_v2.json is rebuilt on every view and the
+  # post-pipeline report precache is thrown away.
+  # It shares the Resque Redis. That is safe because every cache write carries a TTL (expires_in) and
+  # the ElastiCache maxmemory-policy is volatile-lru: under memory pressure only TTL'd keys (cache)
+  # are evicted, never Resque's TTL-less queue keys. Keys are namespaced "cache:" to tell them apart.
+  # Redis errors are rescued by RedisCacheStore (logged, treated as a miss), so a Redis blip degrades
+  # to uncached, not to 500s.
+  if ENV['RAILS_CACHE_REDIS'] != 'false' && ENV['REDISCLOUD_URL'].present?
+    config.action_controller.perform_caching = true
+    config.cache_store = :redis_cache_store, {
+      url: "#{ENV['REDISCLOUD_URL']}/0",
+      namespace: "cache",
+      # Needed for redis to evict keys in volatile-lru mode
+      expires_in: 30.days,
+    }
+    # This was here before, seems unnecessary, and potentially problematic
+    # config.public_file_server.headers = {
+    #   "Cache-Control" => "public, max-age=#{2.days.to_i}",
+    # }
+  elsif Rails.root.join("tmp/caching-dev.txt").exist?
+    # For local testing only. Run rails dev:cache to toggle in-memory caching.
     config.action_controller.perform_caching = true
     config.action_controller.enable_fragment_cache_logging = true
-
-    config.cache_store = :redis_cache_store,
-                         {
-                           url: "#{ENV['REDISCLOUD_URL'] || 'redis://redis:6379'}/0/cache",
-                           # Needed for redis to evict keys in volatile-lru mode
-                           expires_in: 30.days,
-                         }
-    config.session_store = :cookie_store, {
-      key: '_czid_session',
-    }
-    config.public_file_server.headers = {
-      "Cache-Control" => "public, max-age=#{2.days.to_i}",
-    }
+    # config.cache_store = :mem_cache_store
+    # config.cache_store = :null_store
+    config.cache_store = :memory_store, { size: 64.megabytes }
   else
     config.action_controller.perform_caching = false
-    # Use a different cache store in production.
-    # config.cache_store = :mem_cache_store
     config.cache_store = :null_store
   end
+
+  # Rails 7.1 removed the `config.session_store = ...` assignment form: it routes through
+  # Railtie::Configuration#method_missing and raises NoMethodError ("Cannot assign to
+  # `session_store`, it is a configuration method"), aborting boot. Use the supported
+  # method-call form instead. (#594)
+  config.session_store :cookie_store, key: "_czid_session"
 
   # Ensures that a master key has been made available in either ENV["RAILS_MASTER_KEY"]
   # or in config/master.key. This key is used to decrypt credentials (and other encrypted files).
@@ -210,15 +227,12 @@ Rails.application.configure do
   # This setting prevents Rails from blocking requests to the ngrok endpoint
   config.hosts << ENV["SERVER_DOMAIN"].sub("https://", "") if ENV["SERVER_DOMAIN"]
 
-  # The deployed dev environment supposedly sets it to "info", but that seems unlikely
-  Logging.init_logging(config, level: ENV.fetch("RAILS_LOG_LEVEL", "debug").to_sym)
+  # The deployed dev environment sets it to :info, so this is only :debug when run locally.
+  config.log_level = ENV.fetch("LOG_LEVEL", ENV.fetch("RAILS_LOG_LEVEL", "debug")).to_sym
+  Logging.init_logging(config)
 
-  Logging.add_filter(->(data) { !data[:msg]&.include?('Rendering text template') && !data[:msg]&.include?('Rendering html template') })
-
-  # Do not dump schema after migrations.
+  # Dump schema after migrations.
   config.active_record.dump_schema_after_migration = true
-
-  config.log_to = %w[stdout file] # Is this even used?
   config.active_record.verbose_query_logs = true
   ActiveRecord::Migration.verbose = true # false for every other environment (See application.rb)
 

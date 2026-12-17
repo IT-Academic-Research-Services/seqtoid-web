@@ -209,6 +209,7 @@ describe("RemoteUploadProgressModal upload-type fork", () => {
     );
 
     expect(mockLogError).toHaveBeenCalledWith({
+      level: "error",
       message: "Invalid upload type 'local' for remote upload modal",
     });
     expect(mockBulkUploadRemote).not.toHaveBeenCalled();

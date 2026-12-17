@@ -89,7 +89,7 @@ RSpec.describe AmrResultsConcatService, type: :service do
 
         csv = AmrResultsConcatService.call([run.id])
         parsed = CSVSafe.parse(csv, headers: true)
-        expect(parsed.length).to eq(0)
+        expect(parsed).to be_empty
       end
     end
   end

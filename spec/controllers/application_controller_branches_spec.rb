@@ -393,39 +393,111 @@ end
   end
 
   describe "#set_current_context_for_logging!" do
+    let(:request) { ActionDispatch::TestRequest.create("action_dispatch.request_id" => SecureRandom.uuid) }
+
     after do
       Logging::CurrentContext.reset_all
     end
 
     it "records the user and request when both are present (both then-arms)" do
-      request = ActionDispatch::TestRequest.create
       allow(controller_instance).to receive(:current_user).and_return(regular_user)
       allow(controller_instance).to receive(:request).and_return(request)
 
-      controller_instance.send(:set_current_context_for_logging!)
+      json_logs = capture_logging(:info) do
+        controller_instance.send(:set_current_context_for_logging!) do
+          Rails.logger.info("test message")
+        end
+      end
 
       expect(Logging::CurrentContext.user).to eq(regular_user)
       expect(Logging::CurrentContext.request).to eq(request)
+
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(level: "info",
+                                      message: "test message",
+                                      request_id: request.request_id,
+                                      usr: {
+                                        id: regular_user.id,
+                                        name: regular_user.name,
+                                        email: regular_user.email,
+                                      })
     end
 
     it "skips the user when nobody is signed in (the first else-arm)" do
-      request = ActionDispatch::TestRequest.create
       allow(controller_instance).to receive(:current_user).and_return(nil)
       allow(controller_instance).to receive(:request).and_return(request)
 
-      controller_instance.send(:set_current_context_for_logging!)
+      json_logs = capture_logging(:info) do
+        controller_instance.send(:set_current_context_for_logging!) do
+          Rails.logger.info("test message")
+        end
+      end
 
       expect(Logging::CurrentContext.user).to be_nil
       expect(Logging::CurrentContext.request).to eq(request)
+
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(level: "info",
+                                      message: "test message",
+                                      request_id: request.request_id,
+                                      usr: nil)
     end
 
-    it "logs and swallows an error raised while recording (the rescue arm)" do
+    it "propagates errors raised while executing the block" do
       allow(controller_instance).to receive(:current_user).and_raise(StandardError, "boom")
-      expect(Rails.logger).to receive(:error).with(instance_of(StandardError))
 
-      expect { controller_instance.send(:set_current_context_for_logging!) }.not_to raise_error
+      json_logs = capture_logging(:info) do
+        expect { controller_instance.send(:set_current_context_for_logging!) }.to raise_error(StandardError, "boom")
+      end
+
       expect(Logging::CurrentContext.user).to be_nil
       expect(Logging::CurrentContext.request).to be_nil
+
+      expect(json_logs).to be_empty
+    end
+
+    it "records the user but leaves the request unset (the request else-arm)" do
+      allow(controller_instance).to receive(:current_user).and_return(regular_user)
+      allow(controller_instance).to receive(:request).and_return(nil)
+
+      json_logs = capture_logging(:info) do
+        controller_instance.send(:set_current_context_for_logging!) do
+          Rails.logger.info("test message")
+        end
+      end
+
+      expect(Logging::CurrentContext.user).to eq(regular_user)
+      expect(Logging::CurrentContext.request).to be_nil
+
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(level: "info",
+                                      message: "test message",
+                                      request_id: nil,
+                                      usr: {
+                                        id: regular_user.id,
+                                        name: regular_user.name,
+                                        email: regular_user.email,
+                                      })
+    end
+
+    it "leaves both unset when there is neither a user nor a request (both else-arms)" do
+      allow(controller_instance).to receive(:current_user).and_return(nil)
+      allow(controller_instance).to receive(:request).and_return(nil)
+
+      json_logs = capture_logging(:info) do
+        controller_instance.send(:set_current_context_for_logging!) do
+          Rails.logger.info("test message")
+        end
+      end
+
+      expect(Logging::CurrentContext.user).to be_nil
+      expect(Logging::CurrentContext.request).to be_nil
+
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(level: "info",
+                                      message: "test message",
+                                      request_id: nil,
+                                      usr: nil)
     end
   end
 
