@@ -285,7 +285,7 @@ describe PipelineRun, type: :model do
       # mutated attrs to assert the "+" append happened. This does NOT assert prod-path
       # validity of "NT+"; see characterization note in the PR body.
       imported = nil
-      allow(TaxonCount).to receive(:import!) { |arr| imported = arr }
+      expect(TaxonCount).to receive(:import!) { |arr| imported = arr }
       allow(pr).to receive(:update_names)
       allow(pr).to receive(:update_superkingdoms)
       allow(pr).to receive(:update_is_phage)
@@ -293,6 +293,50 @@ describe PipelineRun, type: :model do
       pr.load_taxons(path, true)
       expect(imported.first["count_type"]).to eq("NT+")
       expect(pr).to have_received(:update_superkingdoms)
+    end
+
+    it "retries TaxonCount.import! when there is a ActiveRecord::Deadlocked" do
+      attrs = [{
+        "tax_id" => 573, "tax_level" => 1, "count_type" => "NT", "count" => 100,
+        "percent_identity" => 95.0, "alignment_length" => 100, "e_value" => -10,
+        "family_taxid" => 570, "source_count_type" => nil,
+      },]
+      path = write_json("pipeline_output" => { "taxon_counts_attributes" => attrs })
+      # PIN: the refined (refined: true) path appends "+" to count_type ("NT" -> "NT+"),
+      # but "NT+" is NOT in TaxonCount's count_type inclusion list (app/models/taxon_count.rb:49).
+      # A validating import! would therefore reject it. We stub import! to isolate the
+      # branch under test (the multihit? => update_superkingdoms arm) and capture the
+      # mutated attrs to assert the "+" append happened. This does NOT assert prod-path
+      # validity of "NT+"; see characterization note in the PR body.
+      imported = nil
+      expect(TaxonCount).to receive(:import!).twice.and_invoke(
+        ->(_ignored) { raise ActiveRecord::Deadlocked, "happy deadlock" },
+        ->(arr) { imported = arr }
+      )
+      allow(pr).to receive(:update_names)
+      allow(pr).to receive(:update_superkingdoms)
+      allow(pr).to receive(:update_is_phage)
+      allow(Open3).to receive(:capture3).and_return(["", "", instance_double(Process::Status)])
+      json_logs = capture_logging(:warn) do
+        pr.load_taxons(path, true)
+      end
+      expect(imported.first["count_type"]).to eq("NT+")
+      expect(pr).to have_received(:update_superkingdoms)
+
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(level: "warn",
+                                      message: "ActiveRecord::Deadlocked: happy deadlock",
+                                      payload: hash_including(
+                                        :downloaded_json_path,
+                                        :taxon_counts_attributes_filtered,
+                                        "message": "Retrying TaxonCount.import!() due to ActiveRecord::Deadlocked on attempt [1/3]",
+                                        pipeline_run_id: pr.id
+                                      ),
+                                      error: hash_including(
+                                        :stack,
+                                        kind: "ActiveRecord::Deadlocked",
+                                        message: "happy deadlock"
+                                      ))
     end
   end
 
