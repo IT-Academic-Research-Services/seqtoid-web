@@ -155,7 +155,7 @@
     "moment": "^2.31.0",
     "nanoid": "^3.1.31",
     "number-abbreviate": "^2.0.0",
-    "papaparse": "^5.3.1",
+    "papaparse": "^5.7.1",
     "qs": "^6.17.0",
     "query-string": "^6.14.1",
     "react": "^18.0.0",
