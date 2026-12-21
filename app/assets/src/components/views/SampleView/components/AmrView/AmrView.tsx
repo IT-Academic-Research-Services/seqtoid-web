@@ -151,7 +151,6 @@ export const AmrView = ({ workflowRun, sample }: AmrViewProps) => {
           activeFilters,
         });
 
-        // @ts-expect-error CZID-8698 expect strictNullCheck error: error TS2345
         const link = createCSVObjectURL(csvHeaders, csvRows);
         dispatchUpdateAmrReportTableDownloadWithAppliedFiltersLink(link);
       }

@@ -75,33 +75,25 @@ describe("computeAmrReportTableValuesForCSV", () => {
     // Plural "Filters" is used for 0, singular only for exactly 1.
     expect(filterStatement).toBe("# 0 Filters Applied:");
     expect(rows).toHaveLength(1);
-    // NOTE (observed behaviour, not an endorsement): the headers are snakeCase'd
-    // ColumnIds but AmrResult rows are keyed in camelCase, so `at()` only
-    // resolves the single-word columns. Multi-word columns (drug_class,
-    // contig_species, ...) resolve to undefined and sanitizeCSVRow turns those
-    // into empty cells. Pinning this so a fix to the key mapping is a visible,
-    // deliberate test change rather than a silent one.
-    expect(rows[0]).toBe(
-      [
+    expect(rows[0]).toEqual([
         "aadA",
-        "",
-        "",
-        "",
+        "aminoglycoside",
+        "Aminoglycoside",
+        "ANT",
         "inactivation",
         "protein",
         "2",
         "Perfect",
-        "",
-        "",
-        "",
+        "100",
+        "99.9",
+        "E. coli",
         "30",
         "12.5",
-        "",
-        "",
+        "88",
+        "4",
         "1.5",
-        "",
-      ].join(),
-    );
+        "E. coli",
+      ]);
   });
 
   it("pulls values by column id, so unknown/missing fields become empty cells", () => {
@@ -111,8 +103,44 @@ describe("computeAmrReportTableValuesForCSV", () => {
       displayedRows: { "1": partial as $TSFixMe },
     });
 
-    // `at` yields undefined for absent keys and sanitizeCSVRow maps those to "".
-    expect(rows[0]).toBe(["tetA", ...Array(16).fill("")].join());
+    // Missing row fields are serialized as empty CSV cells.
+    expect(rows[0]).toEqual(["tetA", ...Array(16).fill("")]);
+  });
+
+  it("preserves one decimal place for whole-number rPM and dPM values", () => {
+    const [, rows] = computeAmrReportTableValuesForCSV({
+      activeFilters: null,
+      displayedRows: {
+        "1": amrRow({ rpm: 0, dpm: 0 }) as $TSFixMe,
+      },
+    });
+
+    expect(rows[0][12]).toBe("0.0");
+    expect(rows[0][15]).toBe("0.0");
+  });
+
+  it("preserves negative numeric rPM and dPM values", () => {
+    const [, rows] = computeAmrReportTableValuesForCSV({
+      activeFilters: null,
+      displayedRows: {
+        "1": amrRow({ rpm: -1, dpm: -2 }) as $TSFixMe,
+      },
+    });
+
+    expect(rows[0][12]).toBe("-1.0");
+    expect(rows[0][15]).toBe("-2.0");
+  });
+
+  it("preserves negative numeric-string rPM and dPM values", () => {
+    const [, rows] = computeAmrReportTableValuesForCSV({
+      activeFilters: null,
+      displayedRows: {
+        "1": amrRow({ rpm: "-1", dpm: "-2.5" }) as $TSFixMe,
+      },
+    });
+
+    expect(rows[0][12]).toBe("-1.0");
+    expect(rows[0][15]).toBe("-2.5");
   });
 
   it("strips leading formula characters from cell values (CSV injection defense)", () => {
@@ -123,10 +151,9 @@ describe("computeAmrReportTableValuesForCSV", () => {
       },
     });
 
-    const cells = (rows[0] as string).split(",");
-    expect(cells[0]).toBe("SUM(A1:A2)");
-    expect(cells[5]).toBe("x");
-    expect(cells[7]).toBe("Perfect");
+    expect(rows[0][0]).toBe("SUM(A1:A2)");
+    expect(rows[0][5]).toBe("x");
+    expect(rows[0][7]).toBe("Perfect");
   });
 
   it("renders the singular 'Filter' and a Thresholds line for a single threshold filter", () => {
@@ -234,8 +261,8 @@ describe("computeAmrReportTableValuesForCSV", () => {
       },
     });
     expect(rows).toHaveLength(2);
-    expect((rows[0] as string).startsWith("geneA,")).toBe(true);
-    expect((rows[1] as string).startsWith("geneB,")).toBe(true);
+    expect(rows[0][0]).toBe("geneA");
+    expect(rows[1][0]).toBe("geneB");
   });
 });
 
