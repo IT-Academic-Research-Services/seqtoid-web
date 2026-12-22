@@ -13,10 +13,18 @@ class Metadatum < ApplicationRecord
   belongs_to :metadata_field
   belongs_to :location, optional: true
 
+  # Longest value a metadatum may store. raw_value and string_validated_value are varchar(255) columns;
+  # 250 keeps the long-standing string_validated_value limit.
+  MAX_VALUE_LENGTH = 250
+
   # Validations
-  validates :string_validated_value, length: { maximum: 250 }
   validates :number_validated_value, numericality: true, allow_nil: true
   validate :set_validated_values
+  # Must be declared AFTER set_validated_values: validators run in declaration order, and that one is
+  # what fills string_validated_value (and, for locations, replaces raw_value). A length check declared
+  # before it saw nil on every new record, so an over-long value reached MySQL and the whole upload
+  # request failed with ActiveRecord::ValueTooLong instead of a validation error.
+  validate :validate_value_lengths
 
   # Additional ActiveRecord field documentation:
   #
@@ -48,6 +56,13 @@ class Metadatum < ApplicationRecord
 
     base = MetadataField.convert_type_to_string(metadata_field.base_type)
     public_send("check_and_set_#{base}_type")
+  end
+
+  # Reported under its own key (not :raw_value) so callers can tell "too long" apart from a type error
+  # and show a message that says so.
+  def validate_value_lengths
+    too_long = [raw_value, string_validated_value].any? { |value| value.is_a?(String) && value.length > MAX_VALUE_LENGTH }
+    errors.add(:value_too_long, MetadataValidationErrors.value_too_long(MAX_VALUE_LENGTH)) if too_long
   end
 
   # Called by set_validated_values custom validator
