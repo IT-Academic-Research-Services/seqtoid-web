@@ -968,7 +968,36 @@ class PipelineRun < ApplicationRecord
       # Format source count type as NT, NR or NT-NR (is currently an unordered array with possible unique value of ["NT", "NR"])
       tcnt["source_count_type"] = tcnt["source_count_type"] ? tcnt["source_count_type"].sort.reverse.join("-") : nil
     end
-    TaxonCount.import!(taxon_counts_attributes_filtered)
+
+    # ActiveRecord::Deadlocked occasionally occurs here, so we retry a few times.
+    retries = 0
+    max_retries = 3 # TODO: Make not hardcoded
+    begin
+      TaxonCount.import!(taxon_counts_attributes_filtered)
+    rescue ActiveRecord::Deadlocked => e
+      if retries >= max_retries
+        LogUtil.log_exception(
+          e,
+          message: "TaxonCount.import!() failed due to ActiveRecord::Deadlocked after [#{retries}] retries",
+          pipeline_run_id: id,
+          downloaded_json_path: downloaded_json_path,
+          taxon_counts_attributes_filtered: taxon_counts_attributes_filtered
+        )
+        raise
+      end
+      retries += 1
+      Rails.logger.warn(
+        "Retrying TaxonCount.import!() due to ActiveRecord::Deadlocked on attempt [#{retries}/#{max_retries}]",
+        {
+          pipeline_run_id: id,
+          downloaded_json_path: downloaded_json_path,
+          taxon_counts_attributes_filtered: taxon_counts_attributes_filtered,
+        },
+        e
+      )
+      sleep(rand(0.1..0.5) * retries)
+      retry
+    end
 
     # aggregate the data at genus level
     generate_aggregate_counts('genus') unless multihit?
