@@ -717,6 +717,33 @@ module SamplesHelper
     end
   end
 
+  # Whether uploading sample_attributes re-attaches to existing_sample -- the user's in-progress local upload of
+  # the same name in the same project -- instead of creating a new sample. The web uploader does this when a
+  # user retries an upload whose files never finished.
+  def resumes_upload?(existing_sample, sample_attributes)
+    existing_sample.present? &&
+      existing_sample.status == Sample::STATUS_CREATED &&
+      !sample_attributes[:basespace_access_token] &&
+      !sample_attributes[:basespace_dataset_id] &&
+      Array(sample_attributes[:input_files_attributes]).all? { |i| i[:source_type] == "local" }
+  end
+
+  # The ids of the existing samples that upload_samples_with_metadata would re-attach to instead of creating, by
+  # the index of their attributes in samples_to_upload. A retried upload is the same samples, so the weekly upload
+  # limit must not count them again.
+  def resumed_upload_sample_ids(samples_to_upload, user)
+    pairs = samples_to_upload.map { |attrs| [attrs[:project_id].to_i, attrs[:name]] }
+    return {} if pairs.empty?
+
+    existing = Sample.where(user: user, status: Sample::STATUS_CREATED,
+                            project_id: pairs.map(&:first).uniq, name: pairs.map(&:last).uniq)
+                     .index_by { |sample| [sample.project_id, sample.name] }
+    samples_to_upload.each_with_index.with_object({}) do |(attrs, index), resumed|
+      sample = existing[[attrs[:project_id].to_i, attrs[:name]]]
+      resumed[index] = sample.id if resumes_upload?(sample, attrs)
+    end
+  end
+
   def upload_samples_with_metadata(samples_to_upload, metadata, user)
     samples = []
     errors = []
@@ -839,11 +866,7 @@ module SamplesHelper
       )
 
       # Check if there is no existing sample or if the sample is not an in-progress upload
-      unless sample &&
-             (sample.status == Sample::STATUS_CREATED) &&
-             !(sample_attributes[:basespace_access_token]) &&
-             !(sample_attributes[:basespace_dataset_id]) &&
-             sample_attributes[:input_files_attributes].all? { |i| i[:source_type] == "local" }
+      unless resumes_upload?(sample, sample_attributes)
         sample = Sample.new(sample_attributes)
         # NOTE: Input file names are now obfuscated, and no longer match the name of the uploaded files
         input_file_salt = InputFile.generate_salt
