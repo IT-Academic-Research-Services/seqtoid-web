@@ -282,14 +282,14 @@ RSpec.describe PhyloTreeNgsController, type: :controller do
 
     it "skips runs whose coverage viz summary is missing from S3 (the inner if not taken)" do
       allow_any_instance_of(PipelineRun).to receive(:coverage_viz_summary_s3_path).and_return("s3://b/summary.json")
-      allow(S3Util).to receive(:get_s3_file).with("s3://b/summary.json").and_return(nil)
+      allow(S3Util).to receive(:get_s3_file).with("s3://b/summary.json", level: :warn).and_return(nil)
 
       expect(controller.send(:get_additional_reference_accession_ids, [pipeline_run.id], 573)).to eq([])
     end
 
     it "collects the top accession when the summary resolves (all arms taken)" do
       allow_any_instance_of(PipelineRun).to receive(:coverage_viz_summary_s3_path).and_return("s3://b/summary.json")
-      allow(S3Util).to receive(:get_s3_file).with("s3://b/summary.json")
+      allow(S3Util).to receive(:get_s3_file).with("s3://b/summary.json", level: :warn)
                                             .and_return({ "573" => { "best_accessions" => [{ "id" => "ACC_1" }] } }.to_json)
 
       expect(controller.send(:get_additional_reference_accession_ids, [pipeline_run.id], 573)).to eq(["ACC_1"])
@@ -297,7 +297,7 @@ RSpec.describe PhyloTreeNgsController, type: :controller do
 
     it "ignores a blank top accession (the present? guard)" do
       allow_any_instance_of(PipelineRun).to receive(:coverage_viz_summary_s3_path).and_return("s3://b/summary.json")
-      allow(S3Util).to receive(:get_s3_file).with("s3://b/summary.json")
+      allow(S3Util).to receive(:get_s3_file).with("s3://b/summary.json", level: :warn)
                                             .and_return({ "573" => { "best_accessions" => [{ "id" => "" }] } }.to_json)
 
       expect(controller.send(:get_additional_reference_accession_ids, [pipeline_run.id], 573)).to eq([])

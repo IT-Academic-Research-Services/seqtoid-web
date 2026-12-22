@@ -18,12 +18,14 @@ RSpec.describe AmrOntologyController, type: :controller do
       # An entry that keys "label" (so it is treated as a real match) but omits
       # "description". S3 always appends the JSON delimiter comma.
       entry = { "label" => "oqxb", "accession" => "3003923" }
-      allow(S3Util).to receive(:s3_select_json).and_return(entry.to_json + ",")
+      allow(S3Util).to receive(:get_s3_file).and_return({ oqxb: entry }.to_json)
       stub_const("S3_DATABASE_BUCKET", "czid-public-references")
     end
 
     it "substitutes a 'No description available' placeholder" do
-      get :fetch_ontology, params: { geneName: "oqxb" }
+      json_logs = capture_logging(:warn) do
+        get :fetch_ontology, params: { geneName: "oqxb" }
+      end
 
       expect(response).to have_http_status(:ok)
       json_response = JSON.parse(response.body)
@@ -31,6 +33,8 @@ RSpec.describe AmrOntologyController, type: :controller do
       # It still copied the other properties over (proving the match arm ran).
       expect(json_response["accession"]).to eq("3003923")
       expect(json_response["error"]).to eq("")
+
+      expect(json_logs.length).to eq(0)
     end
   end
 end
