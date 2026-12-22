@@ -135,10 +135,11 @@ class CheckPipelineRuns
   def self.create_sample_for_benchmark(s3_bucket, s3_key, pipeline_commit, web_commit, bm_pipeline_branch, bm_user, bm_project, bm_host, bm_comment, t_now)
     # metadata.json is produced by idseq-bench
     s3_path = "s3://#{s3_bucket}/#{s3_key}"
-    raw_metadata = S3Util.get_s3_file(s3_path, level: :warn)
-    metadata = parse_json_or_nil(raw_metadata, "benchmark metadata #{s3_path}")
+    metadata_s3_path = "#{s3_path}/metadata.json"
+    raw_metadata = S3Util.get_s3_file(metadata_s3_path, level: :warn)
+    metadata = parse_json_or_nil(raw_metadata, "benchmark metadata #{metadata_s3_path}")
     if metadata.nil? || metadata['fastqs'].nil?
-      raise "Refusing to create benchmark sample: missing or unparseable metadata.json at #{s3_path}."
+      raise "Refusing to create benchmark sample: missing or unparseable json at #{metadata_s3_path}"
     end
 
     input_files_attributes = metadata['fastqs'].map do |fq|
