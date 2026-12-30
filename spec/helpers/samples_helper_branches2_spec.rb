@@ -224,7 +224,9 @@ RSpec.describe SamplesHelper, type: :helper do
     let(:samples) { Sample.where(id: [low_sample.id, high_sample.id]) }
 
     it "applies only the taxon-count filters when no contig metric is requested" do
-      threshold = [{ metric: "count", count_type: "NT", operator: ">=", value: 1000 }.to_json]
+      threshold = [
+        { metric: "count", count_type: "NT", operator: ">=", value: 1000 },
+      ].map(&ActionController::Parameters.method(:new))
 
       results = helper.send(:filter_by_taxon_threshold, samples, [573], ["species"], threshold)
 
@@ -232,7 +234,7 @@ RSpec.describe SamplesHelper, type: :helper do
     end
 
     it "applies only the contig filters when no taxon-count metric is requested" do
-      threshold = [{ metric: "contigs", count_type: "NT", operator: ">=", value: 2 }.to_json]
+      threshold = [{ metric: "contigs", count_type: "NT", operator: ">=", value: 2 }].map(&ActionController::Parameters.method(:new))
 
       results = helper.send(:filter_by_taxon_threshold, samples, [573], ["species"], threshold)
 
@@ -241,9 +243,9 @@ RSpec.describe SamplesHelper, type: :helper do
 
     it "applies both families together when both kinds of metric are requested" do
       threshold = [
-        { metric: "count", count_type: "NT", operator: ">=", value: 1000 }.to_json,
-        { metric: "contigs", count_type: "NT", operator: ">=", value: 2 }.to_json,
-      ]
+        { metric: "count", count_type: "NT", operator: ">=", value: 1000 },
+        { metric: "contigs", count_type: "NT", operator: ">=", value: 2 },
+      ].map(&ActionController::Parameters.method(:new))
 
       results = helper.send(:filter_by_taxon_threshold, samples, [573], ["species"], threshold)
 
@@ -270,7 +272,9 @@ RSpec.describe SamplesHelper, type: :helper do
         workflow: WorkflowRun::WORKFLOW[:short_read_mngs],
         taxon: [573],
         taxaLevels: ["species"],
-        taxonThresholds: [{ metric: "count", count_type: "NT", operator: ">=", value: 1000 }.to_json],
+        taxonThresholds: [
+          { metric: "count", count_type: "NT", operator: ">=", value: 1000 },
+        ].map(&ActionController::Parameters.method(:new)),
       }
 
       expect(helper.send(:filter_samples, samples, filters).pluck(:id)).to eq([hit_sample.id])

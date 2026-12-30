@@ -1214,8 +1214,7 @@ module SamplesHelper
   end
 
   def filter_by_taxon_threshold(samples, tax_ids, tax_levels, threshold_filter_info)
-    parsed_threshold_filter_info = threshold_filter_info.map { |json_encoded_filter| JSON.parse(json_encoded_filter, symbolize_names: true) }
-    validate_threshold_filter_input(parsed_threshold_filter_info, tax_levels)
+    parsed_threshold_filter_info = validate_threshold_filter_input(threshold_filter_info, tax_levels)
 
     taxon_count_thresold_filters = parsed_threshold_filter_info.filter { |filter| TaxonCount::TAXON_COUNT_METRIC_FILTERS.include?(filter[:metric]) }
     contig_threshold_filters = parsed_threshold_filter_info.filter { |filter| Contig::CONTIG_FILTERS.include?(filter[:metric]) }
@@ -1229,7 +1228,12 @@ module SamplesHelper
   end
 
   def validate_threshold_filter_input(threshold_filters, tax_levels)
-    threshold_filters.each do |filter|
+    tax_levels.each { |tax_level| raise ThresholdFilterErrors.invalid_tax_level(tax_level) unless TaxonCount::LEVELS_FOR_FILTERING.include?(tax_level) }
+
+    # NOTE: threshold_filters is an array of Params, not an array of Hashes
+    threshold_filters.map do |filter_params|
+      # Rather than use filter_params.permit(), which discards invalid params, we instead verify the params have only the keys expected.
+      filter = filter_params.to_unsafe_h.symbolize_keys
       filter.assert_valid_keys(*Sample::TAXON_FILTER_THRESHOLD_KEYS)
       count_type, metric, operator, value = *filter.fetch_values(*Sample::TAXON_FILTER_THRESHOLD_KEYS)
 
@@ -1238,9 +1242,8 @@ module SamplesHelper
       raise ThresholdFilterErrors.invalid_operator(operator) unless Sample::FILTERING_OPERATORS.include?(operator)
 
       Float(value) # Kernel::Float will raise an ArgumentError if it fails to convert the value to a Float.
+      filter
     end
-
-    tax_levels.each { |tax_level| raise ThresholdFilterErrors.invalid_tax_level(tax_level) unless TaxonCount::LEVELS_FOR_FILTERING.include?(tax_level) }
   end
 
   def filter_by_taxon_annotation(samples, annotation_filters, tax_ids)
