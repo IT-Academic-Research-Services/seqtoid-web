@@ -269,13 +269,14 @@ RSpec.describe SamplesHelper, type: :helper do
     it "passes for valid filters" do
       # Build a genuinely valid filter from the real allow-lists (the constants
       # are frozen, so they cannot be stubbed).
-      valid = [{ count_type: "NT", metric: "rpm", operator: ">=", value: "1" }]
+      valid = [{ count_type: "NT", metric: "rpm", operator: ">=", value: "1" }].map(&ActionController::Parameters.method(:new))
       expect { helper.send(:validate_threshold_filter_input, valid, ["species"]) }.not_to raise_error
     end
 
     it "raises for an invalid metric" do
-      invalid = [{ count_type: "NT", metric: "bogus_metric", operator: ">=", value: "1" }]
-      expect { helper.send(:validate_threshold_filter_input, invalid, ["species"]) }.to raise_error(StandardError)
+      invalid = [{ count_type: "NT", metric: "bogus_metric", operator: ">=", value: "1" }].map(&ActionController::Parameters.method(:new))
+      expect { helper.send(:validate_threshold_filter_input, invalid, ["species"]) }
+        .to raise_error(StandardError, /Invalid metric provided: bogus_metric./)
     end
   end
 
