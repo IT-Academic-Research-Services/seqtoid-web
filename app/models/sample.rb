@@ -1121,6 +1121,11 @@ class Sample < ApplicationRecord
         return {
           status: "ok",
         }
+      elsif result[:metadatum].errors[:value_too_long].present?
+        return {
+          status: "error",
+          error: result[:metadatum].errors[:value_too_long].first,
+        }
       else
         return {
           status: "error",

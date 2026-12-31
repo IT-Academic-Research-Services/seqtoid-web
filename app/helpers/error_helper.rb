@@ -72,6 +72,10 @@ module ErrorHelper
     INVALID_NUMBER = "Invalid number for metadata field.".freeze
     INVALID_LOCATION = "Invalid location for metadata field.".freeze
     NUMBER_OUT_OF_RANGE = "Number is out of range.".freeze
+
+    def self.value_too_long(max_length)
+      "Value is too long (maximum is #{max_length} characters)."
+    end
   end
 
   module ThresholdFilterErrors
@@ -291,6 +295,17 @@ module ErrorHelper
 
     def set_metadata(key, value)
       @metadata[key] = value
+    end
+
+    # Adds (once) an error group for values in one metadata column that are longer than a metadatum can
+    # store. Takes the column header so it also covers columns that will become new custom fields.
+    def create_value_too_long_error_group_for_column(column_name, col_index, max_length)
+      error_type = "#{column_name}_value_too_long"
+      @supported_errors[error_type] ||= {
+        headers: ["Row #", "Sample Name", "Value (start)"],
+        title: ->(num_rows, _) { "#{num_rows} values for \"#{column_name}\" (column #{col_index}) are too long. Please shorten them to #{max_length} characters or fewer." },
+      }
+      error_type
     end
 
     # This is a special-case function that adds an error group to this aggregator,
