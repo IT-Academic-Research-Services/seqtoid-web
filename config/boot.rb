@@ -43,7 +43,8 @@ module Rails
         formatted_message = Logging.filter_and_format(
           message.strip,
           name: "Boot",
-          module: "boot"
+          module: "boot",
+          call_site: caller_locations(1, 1).first
         )
         super(formatted_message, color, force_new_line) if formatted_message.present?
       end

@@ -21,6 +21,9 @@ Rails.application.configure do
   #
   #   true
   # })
+  EXCEPTIONS_WITHOUT_BACKTRACE = [
+    "ActionController::RoutingError",
+  ]
 
   # Filters :access_token from bulk-download callback request (SMP-1751).
   # Rails builds its Log message straight from the request path,
@@ -30,6 +33,10 @@ Rails.application.configure do
   Logging.add_transformer(lambda { |log|
     log.payload[:path] = SecretRedaction.redact_bulk_download_callback_token(log.payload[:path]) if log.payload&.key?(:path)
     log.named_tags[:url] = SecretRedaction.redact_bulk_download_callback_token(log.named_tags[:url]) if log.named_tags&.key?(:url)
+    if EXCEPTIONS_WITHOUT_BACKTRACE.any? { |ewob| log.exception && (log.exception.class&.name == ewob || log.exception.message&.include?(ewob)) }
+      Logging.log_strip_backtrace(log)
+      Logging.log_set_level(log, :warn)
+    end
   })
 
   # Filters and transformers for development only

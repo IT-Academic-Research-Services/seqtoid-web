@@ -13,6 +13,15 @@ module Logging
     attribute :request
   end
 
+  # Labels (usually method names) that we don't want to log, because they are unnecessary or confusing
+  IGNORED_LABELS = [
+    /^.top .required..$/,
+    /^block .* in .top .required..$/,
+    /^each$/,
+  ]
+
+  SKIP_PATHS = %w[app/lib/log_util.rb lib/logging.rb lib/sentry/utils/logging_helper.rb]
+
   # Add/remove fields of a semantic_logger log object
   TRANSFORMERS = [lambda { |log|
     # log.delete[:level_index] # Extra spam we just don't need
@@ -48,6 +57,16 @@ module Logging
     end
   }]
 
+  def self.log_strip_backtrace(log)
+    log.exception = log.exception.dup
+    log.exception.set_backtrace([])
+  end
+
+  def self.log_set_level(log, level)
+    log.level = level
+    log.level_index = SemanticLogger::Levels.index(level)
+  end
+
   private_constant :TRANSFORMERS
 
   def self.add_transformer(transformer)
@@ -77,28 +96,32 @@ module Logging
       # Sadly, sometimes as_json fails, so we need to at least track that it happened.
       # IE: stack-overflow during JSON serialization due to circular-composition
       fallback_log = SemanticLogger::Log.new(log.name, :error)
-      fallback_log.message = "Failed to serialize log payload to JSON: #{log.message}"
+      fallback_log.message = "Failed to serialize log to JSON: #{log.message}"
       fallback_log.exception = e
       fallback_log.payload = { original_payload: log.payload.inspect } if log.payload.is_a?(Hash)
 
       super(fallback_log, logger)
     end
 
-    # Identical to super.file_name_and_line, except we set short_name to true
-    # def file_name_and_line
-    #   file, line = log.file_name_and_line(short_name: true)
-    #   return unless file
-    #
-    #   hash[:file] = file
-    #   hash[:line] = line.to_i
-    #   label = log.call_site&.label
-    #   hash[:method] = label if label
-    # end
+    # Mostly the same as to super.file_name_and_line, except we set short_name to true,
+    # and use :label instead of :method so it doesn't get treated as http.method by DataDog
+    def file_name_and_line
+      file, line = log.file_name_and_line(short_name: true)
+      if file.present?
+        hash[:file] = file
+        hash[:line] = line.to_i
+      end
+
+      label = log.call_site&.label
+      hash[:label] = label if label && IGNORED_LABELS.none? { |ignored_regex| ignored_regex.match?(label) }
+    end
   end
 
   private_constant :Formatter
 
-  DEFAULT_FORMATTER = Formatter.new
+  # Disable logging of 'host' property, otherwise the DataDog Agent treats the logs as external, and doesn't add static tags.
+  # Currently, the DataDog Agent explicitly renames 'host' to 'app_host' bypassing this restriction.
+  DEFAULT_FORMATTER = Formatter.new # (log_host: false)
 
   FILTERS = [] # ->(log) { log.message !~ /BOOT/ }]
 
@@ -122,7 +145,7 @@ module Logging
     FILTERS.all? { |filter| filter.call(log) } && filters.all? { |filter| filter.call(log) }
   end
 
-  def self.make_appender(io, level, formatter: DEFAULT_FORMATTER, name: nil)
+  def self.make_appender_io(io, level, formatter: DEFAULT_FORMATTER, name: nil)
     appender = SemanticLogger::Appender::IO.new(
       io,
       level: level, # TODO: Set appender level, or use default: SemanticLogger.default_level?
@@ -141,8 +164,14 @@ module Logging
     if message.present?
       string_io = StringIO.new
 
-      appender = make_appender(string_io, level, name: name)
-      appender.send(level, message, **kwargs)
+      appender = make_appender_io(string_io, level, name: name)
+      call_site_skip_paths = SemanticLogger.call_site_skip_paths
+      begin
+        SemanticLogger.call_site_skip_paths |= SKIP_PATHS
+        appender.send(level, message, **kwargs)
+      ensure
+        SemanticLogger.call_site_skip_paths = call_site_skip_paths
+      end
 
       string_io.string.strip.presence
     else
@@ -173,11 +202,23 @@ module Logging
     # Add calling context at this level and above, which includes file, line and method
     config.semantic_logger.call_site_level = :debug
     # Automatically skip frames in log_util and logging, as we really want the calling location from the caller
-    config.semantic_logger.call_site_skip_paths = %w[app/lib/log_util.rb lib/logging.rb]
+    config.semantic_logger.call_site_skip_paths += SKIP_PATHS
 
     config.rails_semantic_logger.appenders do |appenders|
-      appender = make_appender($stdout, config.log_level, formatter: formatter, name: "Root")
+      appender = make_appender_io($stdout, config.log_level, formatter: formatter, name: "Root")
       appenders.add(appender: appender)
+
+      # TODO: For local execution only
+      # config.semantic_logger.host = 'local-rails-host'
+      # tcp_appender = config.semantic_logger.add_appender(
+      #   appender: :tcp,
+      #   level: config.log_level,
+      #   formatter: formatter,
+      #   filter: lambda(&Logging.method(:filter)),
+      #   server: "127.0.0.1:10518",
+      #   application: Rails.application.name
+      # )
+      # tcp_appender.name = "rails-tcp-appender"
     end
   end
 

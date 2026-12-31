@@ -29,7 +29,7 @@ class SampleAccessValidationService
         "SampleAccessValidationFailedEvent: Unexpected issue validating sample access: #{e}",
         exception: e,
         query_ids: @query_ids,
-        user_id: @user.id
+        user_id: @user&.id
       )
       error = SAMPLE_ACCESS_ERROR
     end

@@ -32,8 +32,10 @@ RSpec.describe Logging do
 
       expect(json_logs.length).to eq(1)
       expect(json_logs[0]).to include(:host,
+                                      :line,
                                       application: "czid",
                                       environment: "test",
+                                      file: "logging_spec.rb",
                                       level: "info",
                                       level_index: 2,
                                       message: message,
@@ -43,7 +45,7 @@ RSpec.describe Logging do
                                       thread: thread,
                                       usr: nil)
       # TODO: Maybe remove unnecessary fields from the message, like :dd and :level_index
-      expect(json_logs[0]).not_to include(:named_tags, :payload) # :dd, :level_index)
+      expect(json_logs[0]).not_to include(:label, :method, :named_tags, :payload) # :dd, :level_index)
     end
 
     it "logs correctly when message is nil" do
@@ -53,8 +55,10 @@ RSpec.describe Logging do
 
       expect(json_logs.length).to eq(1)
       expect(json_logs[0]).to include(:host,
+                                      :line,
                                       application: "czid",
                                       environment: "test",
+                                      file: "logging_spec.rb",
                                       level: "info",
                                       level_index: 2,
                                       name: "LoggingTest",
@@ -63,7 +67,7 @@ RSpec.describe Logging do
                                       thread: thread,
                                       usr: nil)
       # TODO: Maybe remove unnecessary fields from the message, like :dd and :level_index
-      expect(json_logs[0]).not_to include(:message, :named_tags, :payload) # :dd, :level_index)
+      expect(json_logs[0]).not_to include(:label, :message, :method, :named_tags, :payload) # :dd, :level_index)
     end
 
     it "logs exceptions correctly" do
@@ -73,8 +77,10 @@ RSpec.describe Logging do
 
       expect(json_logs.length).to eq(1)
       expect(json_logs[0]).to include(:host,
+                                      :line,
                                       application: "czid",
                                       environment: "test",
+                                      file: "logging_spec.rb",
                                       level: "info",
                                       level_index: 2,
                                       message: "StandardError: foo", # Note: value not the passed in message
@@ -85,10 +91,10 @@ RSpec.describe Logging do
                                       thread: thread,
                                       usr: nil)
       # TODO: Maybe remove unnecessary fields from the message, like :dd and :level_index
-      expect(json_logs[0]).not_to include(:named_tags) # :dd, :level_index)
+      expect(json_logs[0]).not_to include(:label, :method, :named_tags) # :dd, :level_index)
     end
 
-    it "logs JSON correctly, even with fields added and removed" do
+    it "logs correctly, even with fields added and removed" do
       json_logs = capture_logging(:info) do
         Logging.with_transformers(
           ->(log) { log.payload.delete(:foo) },
@@ -100,8 +106,10 @@ RSpec.describe Logging do
 
       expect(json_logs.length).to eq(1)
       expect(json_logs[0]).to include(:host,
+                                      :line,
                                       application: "czid",
                                       environment: "test",
+                                      file: "logging_spec.rb",
                                       level: "info",
                                       level_index: 2,
                                       message: message,
@@ -112,7 +120,7 @@ RSpec.describe Logging do
                                       thread: thread,
                                       usr: nil)
       # TODO: Maybe remove unnecessary fields from the message, like :dd and :level_index
-      expect(json_logs[0]).not_to include(:named_tags) # :dd, :level_index)
+      expect(json_logs[0]).not_to include(:label, :method, :named_tags) # :dd, :level_index)
     end
 
     it "Extracts usr and request_id fields from named_tags" do
@@ -127,8 +135,10 @@ RSpec.describe Logging do
 
       expect(json_logs.length).to eq(1)
       expect(json_logs[0]).to include(:host,
+                                      :line,
                                       application: "czid",
                                       environment: "test",
+                                      file: "logging_spec.rb",
                                       level: "info",
                                       level_index: 2,
                                       message: message,
@@ -140,7 +150,7 @@ RSpec.describe Logging do
                                       thread: thread,
                                       usr: { email: user.email, id: user.id, name: user.name })
       # TODO: Maybe remove unnecessary fields from the message, like :dd and :level_index
-      # expect(actual).not_to include(:dd, :level_index)
+      expect(json_logs[0]).not_to include(:label, :method) # :dd, :level_index)
     end
 
     it "Will not log if anything if Logging::filters return false" do
@@ -160,8 +170,10 @@ RSpec.describe Logging do
 
           expect(json_logs.length).to eq(1)
           expect(json_logs[0]).to include(:host,
+                                          :line,
                                           application: "czid",
                                           environment: "test",
+                                          file: "logging_spec.rb",
                                           level: "info",
                                           level_index: 2,
                                           message: message,
@@ -171,8 +183,37 @@ RSpec.describe Logging do
                                           timestamp: now_dt_str,
                                           thread: thread,
                                           usr: nil)
+          expect(json_logs[0]).not_to include(:label, :method) # :dd, :level_index)
         end
       end
+    end
+
+    it "log correctly inside a method" do
+      def log_it
+        logger.info(message)
+      end
+
+      json_logs = capture_logging(:info) do
+        log_it
+      end
+
+      expect(json_logs.length).to eq(1)
+      expect(json_logs[0]).to include(:host,
+                                      :line,
+                                      application: "czid",
+                                      environment: "test",
+                                      file: "logging_spec.rb",
+                                      label: "log_it",
+                                      level: "info",
+                                      level_index: 2,
+                                      message: message,
+                                      name: "LoggingTest",
+                                      request_id: nil,
+                                      timestamp: now_dt_str,
+                                      thread: thread,
+                                      usr: nil)
+      # TODO: Maybe remove unnecessary fields from the message, like :dd and :level_index
+      expect(json_logs[0]).not_to include(:method, :named_tags, :payload) # :dd, :level_index)
     end
   end
 end

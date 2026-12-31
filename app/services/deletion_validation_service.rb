@@ -57,7 +57,7 @@ class DeletionValidationService
         "DeletionValidationEvent: Unexpected issue validating objects for deletion: #{e}",
         exception: e,
         query_ids: @query_ids,
-        user_id: @user.id,
+        user_id: @user&.id,
         workflow: @workflow
       )
       error = DELETION_VALIDATION_ERROR
