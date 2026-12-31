@@ -28,7 +28,7 @@ class WorkflowRunValidationService
         "WorkflowRunValidationFailedEvent: Unexpected issue validating workflow run access: #{e}",
         exception: e,
         query_ids: @query_ids,
-        user_id: @user.id
+        user_id: @user&.id
       )
       error = WORKFLOW_RUN_ACCESS_ERROR
     end

@@ -42,7 +42,7 @@ class BulkDeletionService
         exception: e,
         object_ids: @object_ids,
         workflow: @workflow,
-        user_id: @user.id
+        user_id: @user&.id
       )
       error = "Bulk Deletion Error: #{e}"
     end
