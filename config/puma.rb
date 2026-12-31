@@ -45,5 +45,10 @@ pidfile ENV.fetch("PIDFILE") { "tmp/pids/server.pid" }
 plugin :tmp_restart
 
 log_formatter do |str|
-  Logging.filter_and_format(str, name: "Puma", module: "puma")
+  Logging.filter_and_format(
+    str&.strip,
+    name: "Puma",
+    module: "puma",
+    call_site: caller_locations(3, 3).first
+  )
 end
