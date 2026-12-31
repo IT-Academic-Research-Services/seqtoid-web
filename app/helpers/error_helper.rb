@@ -98,7 +98,7 @@ module ErrorHelper
     end
 
     def self.save_error(key, value)
-      "Could not save '#{key}', '#{value}'"
+      "Could not save '#{key}', '#{value.to_s.truncate(80)}'"
     end
   end
 
@@ -131,6 +131,10 @@ module ErrorHelper
 
     def self.sc2_reference_accession_needs_wetlab_protocol(sample_name, accession_id)
       "Could not save sample #{sample_name}. #{accession_id} is SARS-CoV-2: upload it as a SARS-CoV-2 consensus genome with a wetlab protocol (CLI: --wetlab-protocol) instead of a reference accession."
+    end
+
+    def self.metadata_not_saved(sample)
+      "Could not save sample '#{sample['name']}'. Some of its metadata could not be saved; fix the values listed and upload it again."
     end
 
     def self.missing_required_metadata(sample, missing_metadata_fields)

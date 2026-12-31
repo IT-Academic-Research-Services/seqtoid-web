@@ -621,7 +621,10 @@ module SamplesHelper
 
   # Takes an array of samples and uploads metadata for those samples.
   # metadata is a hash mapping sample name to hash of fields.
-  def upload_metadata_for_samples(samples, metadata)
+  # Saves metadata for samples. Returns the error messages. When failed_sample_ids (an array) is given, the
+  # id of every sample with a metadatum that could not be saved is appended to it. Positional rather than a
+  # keyword so a caller passing metadata as a brace-less trailing hash is not read as keyword arguments.
+  def upload_metadata_for_samples(samples, metadata, failed_sample_ids = nil)
     distinct_host_genomes = samples.map(&:host_genome).uniq
 
     errors = []
@@ -657,6 +660,7 @@ module SamplesHelper
           end
         else
           errors.push(MetadataUploadErrors.save_error(key, value))
+          failed_sample_ids&.push(sample.id)
         end
       end
     end
@@ -669,6 +673,7 @@ module SamplesHelper
     results = Metadatum.bulk_import metadata_to_save, validate: true, on_duplicate_key_update: update_keys
     results.failed_instances.each do |model|
       errors.push(MetadataUploadErrors.save_error(model.key, model.raw_value))
+      failed_sample_ids&.push(model.sample_id)
     end
 
     errors
@@ -946,7 +951,8 @@ module SamplesHelper
       end
     end
 
-    metadata_errors = upload_metadata_for_samples(samples, metadata)
+    metadata_failed_sample_ids = []
+    metadata_errors = upload_metadata_for_samples(samples, metadata, metadata_failed_sample_ids)
     errors.concat(metadata_errors)
 
     # Report an error for ops awareness. Don't raise a blanket exception b/c you want a valid response if some samples succeeded.
@@ -957,6 +963,8 @@ module SamplesHelper
       "errors" => errors,
       # Need to refetch samples so sample.metadata is fresh.
       "samples" => Sample.where(id: samples.pluck(:id)),
+      # Samples created here whose metadata could not all be saved. The caller decides what to do with them.
+      "metadata_failed_sample_ids" => metadata_failed_sample_ids.uniq,
     }
   end
 
