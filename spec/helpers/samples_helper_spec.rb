@@ -977,10 +977,11 @@ RSpec.describe SamplesHelper, type: :helper do
             operator: ">=",
             value: 10,
             additional_key: "this key is not supposed to be here",
-          }.to_json,
-        ]
+          },
+        ].map(&ActionController::Parameters.method(:new))
 
-        expect { helper.send(:filter_by_taxon_threshold, @samples_input, @tax_ids, @tax_levels, threshold_with_extra_key) }.to raise_error(ArgumentError)
+        expect { helper.send(:filter_by_taxon_threshold, @samples_input, @tax_ids, @tax_levels, threshold_with_extra_key) }
+          .to raise_error(ArgumentError, /Unknown key: :additional_key/)
       end
 
       it "raises error if value is invalid" do
@@ -990,10 +991,11 @@ RSpec.describe SamplesHelper, type: :helper do
             count_type: "NR",
             operator: ">=",
             value: "Invalid value",
-          }.to_json,
-        ]
+          },
+        ].map(&ActionController::Parameters.method(:new))
 
-        expect { helper.send(:filter_by_taxon_threshold, @samples_input, @tax_ids, @tax_levels, threshold_with_invalid_value) }.to raise_error(ArgumentError)
+        expect { helper.send(:filter_by_taxon_threshold, @samples_input, @tax_ids, @tax_levels, threshold_with_invalid_value) }
+          .to raise_error(ArgumentError, /invalid value for Float/)
       end
 
       it "raises error if count_type is invalid" do
@@ -1004,10 +1006,11 @@ RSpec.describe SamplesHelper, type: :helper do
             count_type: count_type,
             operator: ">=",
             value: 10,
-          }.to_json,
-        ]
+          },
+        ].map(&ActionController::Parameters.method(:new))
 
-        expect { helper.send(:filter_by_taxon_threshold, @samples_input, @tax_ids, @tax_levels, threshold_with_invalid_count_type) }.to raise_error(RuntimeError) # , ErrorHelper::ThresholdFilterErrors.invalid_count_type(count_type)
+        expect { helper.send(:filter_by_taxon_threshold, @samples_input, @tax_ids, @tax_levels, threshold_with_invalid_count_type) }
+          .to raise_error(RuntimeError, ErrorHelper::ThresholdFilterErrors.invalid_count_type(count_type))
       end
 
       it "raises error if operator is invalid" do
@@ -1018,10 +1021,11 @@ RSpec.describe SamplesHelper, type: :helper do
             count_type: "NT",
             operator: operator,
             value: 10,
-          }.to_json,
-        ]
+          },
+        ].map(&ActionController::Parameters.method(:new))
 
-        expect { helper.send(:filter_by_taxon_threshold, @samples_input, @tax_ids, @tax_levels, threshold_with_invalid_operator) }.to raise_error(RuntimeError) # ErrorHelper::ThresholdFilterErrors.invalid_operator(operator)
+        expect { helper.send(:filter_by_taxon_threshold, @samples_input, @tax_ids, @tax_levels, threshold_with_invalid_operator) }
+          .to raise_error(RuntimeError, ErrorHelper::ThresholdFilterErrors.invalid_operator(operator))
       end
 
       it "raises error if metric is invalid" do
@@ -1033,10 +1037,11 @@ RSpec.describe SamplesHelper, type: :helper do
             count_type: "NT",
             operator: ">=",
             value: 10,
-          }.to_json,
-        ]
+          },
+        ].map(&ActionController::Parameters.method(:new))
 
-        expect { helper.send(:filter_by_taxon_threshold, @samples_input, @tax_ids, @tax_levels, threshold_with_invalid_metric) }.to raise_error(RuntimeError) # ErrorHelper::ThresholdFilterErrors.invalid_metric(metric)
+        expect { helper.send(:filter_by_taxon_threshold, @samples_input, @tax_ids, @tax_levels, threshold_with_invalid_metric) }
+          .to raise_error(RuntimeError, ErrorHelper::ThresholdFilterErrors.invalid_metric(metric))
       end
 
       it "raises error if tax_level is invalid" do
@@ -1047,10 +1052,11 @@ RSpec.describe SamplesHelper, type: :helper do
             count_type: "NT",
             operator: ">=",
             value: 10,
-          }.to_json,
-        ]
+          },
+        ].map(&ActionController::Parameters.method(:new))
 
-        expect { helper.send(:filter_by_taxon_threshold, @samples_input, @tax_ids, invalid_tax_levels, valid_threshold_filter) }.to raise_error(RuntimeError) # ErrorHelper::ThresholdFilterErrors.invalid_metric(tax_level)
+        expect { helper.send(:filter_by_taxon_threshold, @samples_input, @tax_ids, invalid_tax_levels, valid_threshold_filter) }
+          .to raise_error(RuntimeError, ErrorHelper::ThresholdFilterErrors.invalid_tax_level(invalid_tax_levels.first))
       end
     end
 
